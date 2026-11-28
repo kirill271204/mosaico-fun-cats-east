@@ -32,6 +32,20 @@ tunnel that comes back on a new address means re-editing every tool by hand, mid
 `cloudflared tunnel --url http://localhost:8787` works too but hands you a new hostname
 on every restart.
 
+**Add a second header to every tool:** `ngrok-skip-browser-warning` with any value, e.g.
+`1`. Free ngrok injects an HTML interstitial in front of browser-looking traffic, and it
+is served at ngrok's edge before your server ever sees the request — so the agent gets a
+warning page instead of JSON and there is nothing in your logs to explain it. The header
+suppresses it. It costs nothing to set and is miserable to diagnose without it.
+
+What the free tier actually gives you (check the current page, these change): one
+auto-assigned static dev domain, 1 GB of bandwidth and **20,000 HTTP requests per month**,
+3 concurrent endpoints, and no session timeout. The request cap is the one to watch,
+because the agent polls `status` while a skill runs — perhaps 15 calls per 30-second
+skill. That is still hundreds of full demo runs, but a tool stuck in a tight polling loop
+could eat it in an afternoon. If you run out, ngrok stops serving rather than charging
+you, which mid-demo is worse than a bill.
+
 ## 3. Arguments: query string or JSON body, whichever is easier
 
 The server reads tool arguments from both, so these are the same call:

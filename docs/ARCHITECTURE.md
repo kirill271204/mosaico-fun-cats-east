@@ -79,6 +79,19 @@ the reference values with `just capture-grasp`; a human `just mark` always overr
 the cube tower the gripper is the weaker signal and the cubes' colours are the stronger
 one: verify that task by camera, not by jaws.
 
+**The camera grades the cube tower, and that one counts both ways.** The cubes are
+different colours, so the goal state is machine-readable in a way "did the toy land in
+the box" is not. `vision.py` reads one frame from the front camera, thresholds each
+colour in HSV, and sorts the blobs by height to get the stack bottom-to-top. It also
+checks they line up vertically, so three cubes in a row are not reported as a tower.
+
+Because that really is the goal state, a match **does** grade a success here — the one
+place in the system where a measurement can confirm a success rather than only catch a
+failure. It needs an expected order to compare against, which is what makes asking the
+operator worth doing: *"Which colour do you want at the bottom?"* turns a fixed task into
+one of six orderings you cannot have pre-trained for, and gives the robot something to
+check its own work against. With no expected order it just reports what it built.
+
 **Ungraded runs are never counted as successes.** `journal.stats` reports `graded` and
 `ungraded` separately and returns `success_rate: None` when nothing is graded, so the
 robot says "none of those runs were graded" instead of inventing a number. A judge who
@@ -144,6 +157,7 @@ holding. Homing with a grasped object otherwise drags it across the scene.
 | `orchestrator/executor.py` | runs one skill as a bounded `lerobot-rollout` subprocess, in its own process group so it can be killed cleanly |
 | `orchestrator/homing.py` | scripted move to the fixed home pose, so every skill starts from the same state |
 | `orchestrator/grasp.py` | reads the gripper as a grasp sensor, so a rollout can grade its own failures |
+| `orchestrator/vision.py` | reads the cube tower's colours off the front camera, bottom to top |
 | `orchestrator/journal.py` | append-only rollout log, grading, success rates, the spoken sentence |
 | `orchestrator/bridge.py` | Mosaico queries via ssh to the cloud machine |
 | `orchestrator/planner.py` | sentence → skill sequence, fallback only |
@@ -160,13 +174,18 @@ holding. Homing with a grasped object otherwise drags it across the scene.
    Homing recovers from this before the next skill, so it is no longer a chaining problem,
    but check `uv run lerobot-rollout --help` for a native episode or step limit anyway — a
    policy that ends on its own is better than one cut off.
-3. **Grading is only half automatic.** The gripper catches "it never let go", which is the
+3. **Colour thresholds are lighting-dependent.** The HSV ranges in `[stack.colours]` are
+   starting points, not calibrated values. Run `just colours` under the judging station's
+   lights before trusting them; it writes an annotated frame to `outputs/vision/` so
+   tuning is looking rather than guessing. A blown-out highlight on a glossy cube reads as
+   white, not as its colour, so watch the reported blob areas.
+4. **Grading is only half automatic.** The gripper catches "it never let go", which is the
    common failure. It cannot see a toy dropped next to the box rather than in it, so
    someone still confirms successes by voice or `just mark success`. The journal records
    `graded_by` as `auto` or `human` so the two are never confused.
-4. **`VOICE_TOKEN` empty means anyone on the network can move the arm.** Fine on a private
+5. **`VOICE_TOKEN` empty means anyone on the network can move the arm.** Fine on a private
    network, not on conference wifi with a tunnel open.
-5. **Homing adds a serial connect/disconnect per skill.** It uses no cameras, so it is much
+6. **Homing adds a serial connect/disconnect per skill.** It uses no cameras, so it is much
    cheaper than the rollout's own startup, but it does briefly own the motor bus. It cannot
    overlap a rollout — the runner's lock guarantees that — so if the bus ever looks busy,
    suspect a `lerobot-rollout` that was killed without releasing it.

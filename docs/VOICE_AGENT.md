@@ -40,6 +40,11 @@ curl -s -X POST localhost:8787/tool/list_skills -d '{}' | python3 -m json.tool
 > then `retry`. If they say it went well, call `mark` with "success". Grading matters: it is
 > what your success rates are built from.
 >
+> For the cube tower, ask which order the person wants before you start — for example
+> "which colour should go at the bottom?" — and read the order back to them before moving.
+> Pass that order to `verify_stack` when you have finished, and tell them what it says even
+> when it says you got it wrong. Do not ask about colours for any other task.
+>
 > Some runs grade themselves: if a skill reports that it is still holding the object, it
 > failed, and you should say so without waiting to be told. Do not claim a run succeeded
 > because nothing reported a failure — say what you measured and let the person confirm.
@@ -67,6 +72,7 @@ All are `POST` to `<tunnel-url>/tool/<name>` with a JSON body. Every response ha
 | `mark` | `{"outcome": "success"}` or `{"outcome": "failure", "notes": "dropped it"}` | grade the last run. Accepts good/yes/ok/correct and bad/no/wrong |
 | `retry` | `{}` | run the last skill again |
 | `stop` | `{}` | kill the running skill |
+| `verify_stack` | `{"expected": ["red","green","blue"]}`, bottom first; `expected` optional | reads the tower's colours off the camera and compares. A match grades the last run a success |
 | `grasp_check` | `{}` | whether the gripper is holding something, measured not guessed |
 | `go_home` | `{}` | scripted move back to the fixed start pose. Runs automatically before each skill when `[home].enabled` is set; expose it so the judge can also ask for it |
 | `self_assessment` | `{"skill": "pick_and_box", "last_n": 10}` — all optional | spoken success rate from the rollout journal |
@@ -102,5 +108,8 @@ you just stop using `retry` mid-trial.
 4. "That one went in crooked." → `mark` failure, then `retry`.
 5. "How reliable are you at this?" → `self_assessment`, with real graded numbers.
 6. "How much have you practised?" → `data_report`, live from Mosaico.
-7. Something not in the script, from the judge, in their own words → the agent maps it to
+7. "Build me a tower." → the agent asks *which colour at the bottom?*, reads the order
+   back, builds it, then `verify_stack` reports what it actually built. Let the judge pick
+   the order: three cubes give six, so nothing here can be pre-trained.
+8. Something not in the script, from the judge, in their own words → the agent maps it to
    skills it has. This is the generalisation evidence; do not script it.

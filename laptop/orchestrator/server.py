@@ -17,7 +17,7 @@ import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import bridge, grasp, homing, journal
+from . import bridge, grasp, homing, journal, vision
 from .config import load_registry, setting
 from .executor import SkillRunner
 from .planner import plan
@@ -157,6 +157,30 @@ def t_data_report(_: dict) -> dict:
     return {"report": report, "spoken": bridge.spoken_report(report)}
 
 
+def t_verify_stack(body: dict) -> dict:
+    """'Did you build it right?' -- reads the cube colours off the camera.
+
+    Pass the order the person asked for as `expected`, bottom first, and the robot
+    checks its own work. With no expectation it just reports what it built. A match
+    grades the last run a success: for this task the colours really are proof.
+    """
+    expected = body.get("expected") or []
+    if isinstance(expected, str):
+        expected = [c.strip() for c in expected.replace(",", " ").split()]
+    if RUNNER.busy:
+        return {"ok": False, "spoken": "I am still building. Ask me when I have stopped."}
+    reading = vision.read_stack(REGISTRY.stack, save_debug=True)
+    outcome, spoken = vision.compare(reading, expected or None)
+    graded = None
+    if outcome and (last := journal.last()):
+        journal.mark(last["run_id"], outcome, f"camera: {spoken}", graded_by="camera")
+        graded = {"run_id": last["run_id"], "skill": last["skill"], "outcome": outcome}
+    return {"ok": reading.verdict == vision.STACKED, "verdict": reading.verdict,
+            "built": reading.order, "expected": expected, "graded": graded,
+            "detail": reading.detail,
+            "spoken": spoken or "I cannot check my work on this task."}
+
+
 def t_grasp_check(_: dict) -> dict:
     """'Are you holding anything?' -- a measurement, not a guess."""
     if RUNNER.busy:
@@ -189,6 +213,7 @@ TOOLS = {
     "list_skills": t_list_skills,
     "go_home": t_go_home,
     "grasp_check": t_grasp_check,
+    "verify_stack": t_verify_stack,
     "run_skill": t_run_skill,
     "plan_and_run": t_plan_and_run,
     "status": t_status,

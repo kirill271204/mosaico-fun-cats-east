@@ -32,11 +32,14 @@ Now the remaining work is adding registry entries, not building anything.
 | Order | Task | Points | Why here |
 |---|---|---|---|
 | 1 | Toy packing | 10 | Easiest to manipulate, and where voice and planning are most visible. This is the demo for the whole system, so make it reliable before anything else. |
-| 2 | Cube tower | 20 | Stacking is two "place cube on top" moves, so one well-trained skill covers both. The push is 6 points for a very short, easy skill. Best return per hour on the list. |
+| 2 | Cube tower | 20 | Stacking is two "place cube on top" moves, so one well-trained skill covers both. The push is 6 points for a very short, easy skill. Best return per hour on the list. Also the only task the robot can verify by camera, so ask the judge for a colour order and check your own work. |
 | 3 | Shape rack | 15 | Five precise peg insertions in a row is the hardest thing here for an SO-101 with ACT and a day of demos. **Ask the judges whether 3 of 5 shapes earns partial credit.** If not, give this the least time. |
 
 ## Recording demos
 
+- **Tune the cube colours under the judging lights**: `just colours`, then adjust
+  `[stack.colours]` in `skills.toml` until all three cubes show up with sensible areas.
+  Check the annotated frame in `outputs/vision/`.
 - **Measure the gripper references too**: `just capture-grasp`, with the actual toys. If
   the held reading is not clearly above the empty one, the gripper cannot tell them apart
   on that object and the command says so — verify that task by camera instead.

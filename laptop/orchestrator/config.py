@@ -35,6 +35,28 @@ class GraspConfig:
     margin: float = 4.0
 
 
+# HSV ranges as (h_lo, s_lo, v_lo, h_hi, s_hi, v_hi), OpenCV scales: H 0-179, S/V 0-255.
+# Red straddles the hue wrap, so it needs two ranges. These are starting points only --
+# tune them under the judging station's lights with `just colours`.
+DEFAULT_CUBE_COLOURS: dict[str, list[tuple[int, int, int, int, int, int]]] = {
+    "red": [(0, 120, 70, 10, 255, 255), (170, 120, 70, 179, 255, 255)],
+    "green": [(40, 80, 60, 85, 255, 255)],
+    "blue": [(95, 100, 60, 130, 255, 255)],
+}
+
+
+@dataclass(frozen=True)
+class StackConfig:
+    """Reading the cube tower off the front camera by colour."""
+    enabled: bool = False
+    camera: str = "front"
+    expected_cubes: int = 3
+    min_blob_px: int = 300        # smaller blobs are noise, not cubes
+    align_tolerance_px: int = 60  # centres further apart than this are a row, not a tower
+    colours: dict[str, list[tuple[int, int, int, int, int, int]]] = field(
+        default_factory=lambda: dict(DEFAULT_CUBE_COLOURS))
+
+
 @dataclass(frozen=True)
 class Skill:
     name: str
@@ -72,6 +94,7 @@ class Registry:
     skills: list[Skill] = field(default_factory=list)
     home: HomeConfig = field(default_factory=HomeConfig)
     grasp: GraspConfig = field(default_factory=GraspConfig)
+    stack: StackConfig = field(default_factory=StackConfig)
 
     def homes_before(self, skill: Skill) -> bool:
         """Whether to run the scripted home move before this skill."""
@@ -136,7 +159,26 @@ def load_registry(path: Path | None = None) -> Registry:
         empty_pos=float(empty) if empty is not None else None,
         margin=float(grasp_raw.get("margin", 4.0)),
     )
-    return Registry(skills, home, grasp)
+    stack_raw = raw.get("stack", {})
+    colours = {
+        str(name).strip().lower(): [tuple(int(v) for v in r) for r in ranges]
+        for name, ranges in (stack_raw.get("colours") or {}).items()
+    }
+    for name, ranges in colours.items():
+        for r in ranges:
+            if len(r) != 6:
+                raise ValueError(
+                    f"{path}: [stack.colours] {name} range {r} has {len(r)} numbers, "
+                    "expected 6: h_lo, s_lo, v_lo, h_hi, s_hi, v_hi")
+    stack = StackConfig(
+        enabled=bool(stack_raw.get("enabled", False)),
+        camera=str(stack_raw.get("camera", "front")),
+        expected_cubes=int(stack_raw.get("expected_cubes", 3)),
+        min_blob_px=int(stack_raw.get("min_blob_px", 300)),
+        align_tolerance_px=int(stack_raw.get("align_tolerance_px", 60)),
+        colours=colours or dict(DEFAULT_CUBE_COLOURS),
+    )
+    return Registry(skills, home, grasp, stack)
 
 
 # ---------------------------------------------------------------------- settings

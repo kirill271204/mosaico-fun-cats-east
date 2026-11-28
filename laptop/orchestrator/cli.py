@@ -10,6 +10,8 @@
     uv run python -m orchestrator.cli capture-home
     uv run python -m orchestrator.cli capture-grasp
     uv run python -m orchestrator.cli grasp
+    uv run python -m orchestrator.cli colours
+    uv run python -m orchestrator.cli verify red green blue
 
 Use this to prove the robot half works before the voice half exists. Everything it
 prints under "SPOKEN" is exactly what the voice agent would say.
@@ -19,7 +21,7 @@ from __future__ import annotations
 import json
 import sys
 
-from . import bridge, grasp, homing, journal
+from . import bridge, grasp, homing, journal, vision
 from .config import load_registry
 from .executor import SkillRunner
 from .planner import plan
@@ -125,6 +127,31 @@ def main(argv: list[str]) -> int:
         print(f"verdict={r.verdict} value={r.value}")
         print(f"detail: {r.detail}")
         return 0
+
+    if cmd == "colours":
+        r = vision.read_stack(registry.stack, save_debug=True)
+        print(f"verdict={r.verdict}")
+        for i, b in enumerate(sorted(r.blobs, key=lambda b: -b.cy), 1):
+            print(f"  {i}. {b.colour:<8} at x={b.cx:<4} y={b.cy:<4} area={b.area}px")
+        if not r.blobs:
+            print("  no colour blobs found: widen the ranges in [stack.colours], or")
+            print("  lower min_blob_px, then look at the debug image")
+        print(f"detail: {r.detail}")
+        if r.debug_image:
+            print(f"annotated frame: {r.debug_image}")
+        return 0 if r.verdict == vision.STACKED else 1
+
+    if cmd == "verify":
+        r = vision.read_stack(registry.stack, save_debug=True)
+        outcome, spoken = vision.compare(r, args or None)
+        print(f"verdict={r.verdict} order={r.order}")
+        print(f"SPOKEN: {spoken}")
+        if r.debug_image:
+            print(f"annotated frame: {r.debug_image}")
+        if outcome and (last := journal.last()):
+            journal.mark(last["run_id"], outcome, f"camera: {spoken}", graded_by="camera")
+            print(f"graded the last run ({last['skill']}) as {outcome} from the camera")
+        return 0 if outcome != "failure" else 1
 
     if cmd == "home":
         if not registry.home.pose:

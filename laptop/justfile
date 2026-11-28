@@ -107,6 +107,14 @@ capture-home:
 capture-grasp:
     uv run python -m orchestrator.cli capture-grasp
 
+# what cube colours can the camera see? writes an annotated frame for tuning
+colours:
+    uv run python -m orchestrator.cli colours
+
+# check the tower against a requested order: just verify "red green blue"
+verify order="":
+    uv run python -m orchestrator.cli verify {{ order }}
+
 # is the gripper holding something right now?
 grasp:
     uv run python -m orchestrator.cli grasp

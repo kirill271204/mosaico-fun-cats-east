@@ -52,6 +52,32 @@ enabled = false   # flip to true once empty_pos is measured
 # empty_pos = 2.0 # <- gripper position when shut on nothing (from just capture-grasp)
 margin = 4.0      # how far past empty_pos counts as holding something
 
+# ---------------------------------------------------------------- cube tower vision
+# The cube task is the one task with a visually checkable goal state: the cubes are
+# different colours, so the result is machine-readable. That makes "the colours are in
+# the order you asked for" real proof of success -- unlike the gripper, which is only
+# trusted when it reports a failure.
+#
+# HSV ranges are (h_lo, s_lo, v_lo, h_hi, s_hi, v_hi) on OpenCV's scales: H 0-179,
+# S and V 0-255. Red straddles the hue wrap, so it gets two ranges. These values WILL
+# need tuning under the judging station's lights:
+#
+#   just colours          -- prints what it detects now and writes outputs/vision/last_stack.png
+#
+# Raise min_blob_px if it latches onto something that is not a cube; raise
+# align_tolerance_px if a real tower is being called a row.
+[stack]
+enabled = false
+camera = "front"
+expected_cubes = 3
+min_blob_px = 300
+align_tolerance_px = 60
+
+[stack.colours]
+red = [[0, 120, 70, 10, 255, 255], [170, 120, 70, 179, 255, 255]]
+green = [[40, 80, 60, 85, 255, 255]]
+blue = [[95, 100, 60, 130, 255, 255]]
+
 # ---------------------------------------------------------------- task 1: toy packing
 [[skill]]
 name = "pick_and_box"

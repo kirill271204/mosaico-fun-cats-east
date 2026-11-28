@@ -195,7 +195,7 @@ class SkillRunner:
                 print(f"[executor] grasp: {g.verdict} ({g.detail})", flush=True)
                 auto_outcome, auto_spoken = grasp.grade(skill, g)
                 if auto_outcome:
-                    rec.outcome, rec.graded_by = auto_outcome, "auto"
+                    rec.outcome, rec.graded_by = auto_outcome, "gripper"
                     rec.notes = (rec.notes + " " + g.detail).strip()
                 if auto_spoken:
                     spoken += " " + auto_spoken

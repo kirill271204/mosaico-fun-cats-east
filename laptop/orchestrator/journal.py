@@ -21,6 +21,7 @@ from .config import LAPTOP_DIR
 
 JOURNAL = Path(os.environ.get("JOURNAL_PATH") or LAPTOP_DIR / "outputs" / "journal" / "rollouts.jsonl")
 OUTCOMES = ("success", "failure", "aborted", "timeout", "error", "unknown")
+SENSORS = ("gripper", "camera")   # graded_by values that mean "measured, not asserted"
 _lock = threading.Lock()
 
 
@@ -43,7 +44,8 @@ class Rollout:
     source: str = "voice"          # voice | cli | script
     notes: str = ""
     order: str = ""                # the sentence that triggered the plan, if any
-    graded_by: str | None = None   # "auto" (measured) | "human" (someone said so)
+    # which sensor settled it: "gripper", "camera", or "human" when someone said so
+    graded_by: str | None = None
     gripper_pos: float | None = None
 
 
@@ -117,8 +119,10 @@ def stats(skill: str | None = None, obj: str | None = None, last_n: int = 10) ->
         "successes": wins,
         "failures": len(graded) - wins,
         "ungraded": len(recent) - len(graded),
-        "graded_by_measurement": sum(1 for r in graded if r.get("graded_by") == "auto"),
+        "graded_by_measurement": sum(1 for r in graded if r.get("graded_by") in SENSORS),
         "graded_by_hand": sum(1 for r in graded if r.get("graded_by") == "human"),
+        "graded_by_gripper": sum(1 for r in graded if r.get("graded_by") == "gripper"),
+        "graded_by_camera": sum(1 for r in graded if r.get("graded_by") == "camera"),
         "success_rate": (wins / len(graded)) if graded else None,
         "mean_duration_s": (
             round(sum(r["duration_s"] for r in recent if r.get("duration_s")) /
@@ -146,10 +150,11 @@ def spoken_stats(s: dict) -> str:
     if s["mean_duration_s"]:
         secs = int(s["mean_duration_s"])
         line += f" Each attempt takes me around {secs} second{'' if secs == 1 else 's'}."
-    if s.get("graded_by_measurement"):
-        n = s["graded_by_measurement"]
-        line += (f" {n} of those {'was' if n == 1 else 'were'} graded by my own "
-                 "gripper, not by hand.")
+    if n := s.get("graded_by_measurement"):
+        sensors = [name for name, key in (("gripper", "graded_by_gripper"),
+                                          ("camera", "graded_by_camera")) if s.get(key)]
+        how = " and ".join(f"my own {name}" for name in sensors) or "my own sensors"
+        line += f" {n} of those {'was' if n == 1 else 'were'} graded by {how}, not by hand."
     if s["ungraded"]:
         n = s["ungraded"]
         line += f" {n} further run{'' if n == 1 else 's'} went ungraded."

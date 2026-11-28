@@ -16,6 +16,7 @@ TODO at the event, in this order:
 """
 from __future__ import annotations
 
+import json
 import os
 import signal
 import subprocess
@@ -60,6 +61,26 @@ def resolve_cameras() -> str:
     return proc.stdout.strip()
 
 
+def rename_map(skill: Skill) -> str:
+    """The checkpoint's camera rename map, as `just rollout` reads it back.
+
+    lerobot-rollout does not read the rename map saved at training time, so it has to
+    be passed on the command line or the policy is fed camera keys it never saw. Our
+    ACT runs have an empty map (they trained on `front`/`wrist` directly), but a
+    SmolVLA fine-tune does not: smolvla_base names its cameras camera1/2/3, so its
+    checkpoint carries a real map. Returning "" here means "pass no flag".
+    """
+    cfg = skill.policy_path / "train_config.json"
+    if not cfg.is_file():
+        return ""
+    try:
+        mapping = json.loads(cfg.read_text()).get("rename_map") or {}
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"[executor] could not read {cfg}: {exc!r}", flush=True)
+        return ""
+    return json.dumps(mapping) if mapping else ""
+
+
 def build_command(skill: Skill, cameras: str) -> list[str]:
     if rehearsal():
         # Spend roughly as long as the real skill would, so the conversation's
@@ -67,7 +88,7 @@ def build_command(skill: Skill, cameras: str) -> list[str]:
         return ["python3", "-c", f"import time; time.sleep({min(skill.timeout_s, 8.0)})"]
     # ROLLOUT_CMD lets you point this at a stub script to test the voice stack with
     # no arm attached, and at a different runner if lerobot-rollout is replaced.
-    return [
+    cmd = [
         *setting("ROLLOUT_CMD", "uv run lerobot-rollout").split(),
         "--strategy.type=base",
         "--robot.type=so101_follower",
@@ -78,6 +99,14 @@ def build_command(skill: Skill, cameras: str) -> list[str]:
         f"--policy.path={skill.policy_path}",
         f"--task={skill.task}",
     ]
+    if mapping := rename_map(skill):
+        cmd.append(f"--rename_map={mapping}")
+    # Trained on the cloud GPU, so the checkpoint says device=cuda. LeRobot notices
+    # CUDA is absent and auto-selects (mps on Apple silicon), which is what we want;
+    # set ROLLOUT_DEVICE to pin it instead of relying on that fallback.
+    if device := setting("ROLLOUT_DEVICE"):
+        cmd.append(f"--policy.device={device}")
+    return cmd
 
 
 class SkillRunner:

@@ -220,11 +220,12 @@ policy. Drive the whole thing without a microphone while you develop:
 cd laptop
 just capture-home                                 # record the pose every skill starts from
 just skills                                       # what is registered, what is trained
-just skill pick_and_box reindeer                  # run one sub-skill on the arm
-just order "pack the reindeer and Santa"          # plan and run, typed
+just skill pick_and_box bear                      # run one sub-skill on the arm
+just order "pack the bear and the tree"           # plan and run, typed
 just mark success                                 # grade the last rollout
 just stats pick_and_box                           # success rate from the journal
 just voice-server                                 # the tool endpoints for the voice agent
+just up                                           # ...or that plus the ngrok tunnel, checked
 ```
 
 ## Going further

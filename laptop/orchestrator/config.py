@@ -85,8 +85,18 @@ class Skill:
     def trained(self) -> bool:
         return rehearsal() or self.policy_path.is_dir()
 
+    @property
+    def spoken_name(self) -> str:
+        """The skill as a person would say it: "pick and box the bear".
+
+        `key` is machine-readable ("pick_and_box:bear") and reading it aloud gives
+        "pick and box colon bear", so anything spoken uses this instead.
+        """
+        words = self.name.replace("_", " ")
+        return f"{words} the {self.object}" if self.object else words
+
     def narration(self) -> str:
-        return self.speaks or f"Running {self.name.replace('_', ' ')}."
+        return self.speaks or f"Running {self.spoken_name}."
 
 
 @dataclass
@@ -113,6 +123,12 @@ class Registry:
 
     def objects_for(self, name: str) -> list[str]:
         return [s.object for s in self.skills if s.name == name and s.object]
+
+    def by_key(self, key: str) -> Skill | None:
+        return next((s for s in self.skills if s.key == key), None)
+
+    def has_name(self, name: str) -> bool:
+        return any(s.name == name.strip().lower() for s in self.skills)
 
     def names(self) -> list[str]:
         return list(dict.fromkeys(s.name for s in self.skills))

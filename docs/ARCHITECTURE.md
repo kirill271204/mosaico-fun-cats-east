@@ -33,7 +33,7 @@ all. This architecture is built so that one system earns in every category at on
 images and joint positions. So a single policy *cannot* be told which figurine to pick;
 asking it in a different sentence changes nothing. The language understanding has to live
 above the policy. One policy per (skill, object) pair plus a planner that chooses between
-them is what makes "pack the snowman" mean something different from "pack Santa". Short
+them is what makes "pack the snowman" mean something different from "pack the bear". Short
 skills also train faster, succeed more often, and can be retried individually — a failed
 grasp costs one retry instead of the whole task.
 

@@ -1,5 +1,35 @@
 # Wiring the ElevenLabs agent
 
+## 0. One command for the whole stack
+
+```bash
+cd laptop
+just up              # tool server + ngrok tunnel, checked end to end
+just up-rehearse     # the same with no arm and no policy: every skill is a no-op
+```
+
+`scripts/run-voice.sh` behind those two recipes does what you would otherwise do in
+two terminals, plus the checks that are easy to skip:
+
+- refuses to start if port 8787 or 4040 is already taken, and prints the `kill` line —
+  an older server keeps the `.env` it started with, so it will not have the token you
+  just changed
+- refuses to start with no trained policy unless you asked for rehearsal
+- reads the tunnel's real public URL back out of ngrok's own API rather than trusting
+  `NGROK_DOMAIN`, so a taken domain or an expired session fails here and not in front
+  of a judge
+- curls `/health` **through the public URL** with the bearer token and the
+  interstitial header — the same request ElevenLabs makes. A local curl proves nothing
+  about what the agent will get
+- prints the tool URLs to paste into the dashboard
+- Ctrl-C stops the server and the tunnel together, killing `uv run`'s child python too
+  so the port is actually free for the next `just up`
+
+Set `NGROK_DOMAIN` in `.env` to your reserved domain, or leave it empty for a random
+URL that you then have to re-paste into every tool.
+
+Sections 1 and 2 are the manual equivalent, worth reading once so you can debug it.
+
 ## 1. Start the server and check it locally
 
 ```bash
@@ -7,13 +37,14 @@ cd laptop
 just voice-server                                  # http://localhost:8787
 ```
 
-Prove it answers before anything else. If these two fail, nothing in the dashboard
+Prove it answers before anything else. If these fail, nothing in the dashboard
 will work:
 
 ```bash
-curl -s localhost:8787/health
-curl -s -X POST localhost:8787/tool/list_skills | python3 -m json.tool
-curl -s -X POST "localhost:8787/tool/run_skill?skill=stack_cube" | python3 -m json.tool
+TOKEN=$(grep '^VOICE_TOKEN=' .env | cut -d= -f2-)
+curl -s -H "Authorization: Bearer $TOKEN" localhost:8787/health
+curl -s -H "Authorization: Bearer $TOKEN" localhost:8787/tool/list_skills | python3 -m json.tool
+curl -s -H "Authorization: Bearer $TOKEN" "localhost:8787/tool/run_skill?skill=pick_and_box&object=bear" | python3 -m json.tool
 ```
 
 Set `VOICE_TOKEN` in `laptop/.env` to a random string first. With a tunnel open and no
@@ -52,9 +83,9 @@ Every tool endpoint accepts **GET and POST**, and reads arguments from the query
 or a JSON body. These are all the same call:
 
 ```
-GET  /tool/run_skill?skill=pick_and_box&object=reindeer
-POST /tool/run_skill?skill=pick_and_box&object=reindeer
-POST /tool/run_skill      {"skill": "pick_and_box", "object": "reindeer"}
+GET  /tool/run_skill?skill=pick_and_box&object=bear
+POST /tool/run_skill?skill=pick_and_box&object=bear
+POST /tool/run_skill      {"skill": "pick_and_box", "object": "bear"}
 ```
 
 **Configure the ElevenLabs tools as GET with query placeholders.** The dashboard requires
@@ -112,7 +143,7 @@ Configure each as `GET`; `Body` below is the argument set, passed as query param
 | Tool | Arguments | Use |
 |---|---|---|
 | `list_skills` | `{}` | what the robot can do right now, and which policies are trained |
-| `run_skill` | `{"skill": "pick_and_box", "object": "reindeer"}` | start one sub-skill. `object` omitted for `stack_cube` / `push_stack` |
+| `run_skill` | `{"skill": "pick_and_box", "object": "bear"}` | start one sub-skill. `object` omitted for `stack_cube` / `push_stack` |
 | `status` | `{}` | `busy`, what is running, what is left in the plan, how the last one went |
 | `mark` | `{"outcome": "success"}` or `{"outcome": "failure", "notes": "dropped it"}` | grade the last run. Accepts good/yes/ok/correct and bad/no/wrong |
 | `retry` | `{}` | run the last skill again |
@@ -122,7 +153,7 @@ Configure each as `GET`; `Body` below is the argument set, passed as query param
 | `go_home` | `{}` | scripted move back to the fixed start pose. Runs automatically before each skill when `[home].enabled` is set; expose it so the judge can also ask for it |
 | `self_assessment` | `{"skill": "pick_and_box", "last_n": 10}` — all optional | spoken success rate from the rollout journal |
 | `data_report` | `{}` | episode counts in Mosaico, ours and every team's (~2 s, goes via ssh) |
-| `plan_and_run` | `{"order": "pack the reindeer and Santa"}` | keyword planner. **Do not give this to the agent** — chaining `run_skill` generalises far better. It exists for typed testing |
+| `plan_and_run` | `{"order": "pack the bear and the tree"}` | keyword planner. **Do not give this to the agent** — chaining `run_skill` generalises far better. It exists for typed testing |
 
 ### Adding one in the dashboard
 
@@ -162,7 +193,7 @@ elevenlabs agents push --agent "<agent-name>"
   "type": "object",
   "properties": {
     "skill":  {"type": "string", "description": "Skill name from list_skills, e.g. pick_and_box, stack_cube, push_stack, place_on_rack"},
-    "object": {"type": "string", "description": "Which object, when the skill needs one, e.g. reindeer, snowman, santa, circle, square. Omit for stack_cube and push_stack."}
+    "object": {"type": "string", "description": "Which figurine to pack: bear, snowman, or tree. Omit for stack_cube and push_stack."}
   },
   "required": ["skill"]
 }
@@ -195,7 +226,7 @@ deliberately loud: **restart without it before demonstrating anything.**
 ## 8. Rehearse this script
 
 1. "What can you do?" → `list_skills`. Establishes the skill vocabulary out loud.
-2. "Pack the reindeer, the snowman and Santa." → three chained `run_skill` calls.
+2. "Pack the bear, the snowman and the tree." → three chained `run_skill` calls.
 3. Interrupt mid-run: "stop." → `stop`. Shows the arm obeys instantly.
 4. "That one went in crooked." → `mark` failure, then `retry`.
 5. "How reliable are you at this?" → `self_assessment`, with real graded numbers.

@@ -40,16 +40,16 @@ the entire reason `bridge.py` exists.
 ### The data path for one policy
 
 ```
-laptop:  just record box_reindeer "Pick up the reindeer…" 15
-             → data/box_reindeer/           (parquet, images inline, no MP4)
-laptop:  just upload box_reindeer
-             → rsync to cloud:data/box_reindeer/
-cloud:   just push box_reindeer             (optional: share on Mosaico)
-cloud:   just train-skill box_reindeer
-             → outputs/train/box_reindeer_act/checkpoints/last/pretrained_model/
-laptop:  just pull outputs/train/box_reindeer_act
-             → outputs/pulled/box_reindeer_act/…
-laptop:  skills.toml:  policy = "outputs/pulled/box_reindeer_act"
+laptop:  just record pick_bear "Pick up the bear and place it in the box" 50
+             → data/pick_bear/              (parquet, images inline, no MP4)
+laptop:  just upload pick_bear
+             → rsync to cloud:data/pick_bear/
+cloud:   just push pick_bear                (optional: share on Mosaico)
+cloud:   just train-skill pick_bear
+             → outputs/train/pick_bear_act/checkpoints/last/pretrained_model/
+laptop:  just pull-policy pick_bear_act     (198 MB, not the 2.4 GB whole run)
+             → outputs/pulled/pick_bear_act/checkpoints/last/pretrained_model/
+laptop:  skills.toml:  policy = "outputs/pulled/pick_bear_act"
              → the skill is now `trained` and the voice agent can run it
 ```
 
@@ -83,16 +83,16 @@ called.
 
 ## 3. One utterance, traced end to end
 
-Spoken: **"pack the reindeer please"**
+Spoken: **"pack the bear please"**
 
 ### Step 1 — ElevenLabs decides
 
 STT transcribes, the LLM reads the system prompt (`VOICE_AGENT.md` §4) and the
 tool schemas, and picks `run_skill` with `skill="pick_and_box"`,
-`object="reindeer"`. It issues:
+`object="bear"`. It issues:
 
 ```
-GET https://<your-domain>.ngrok-free.dev/tool/run_skill?skill=pick_and_box&object=reindeer
+GET https://<your-domain>.ngrok-free.dev/tool/run_skill?skill=pick_and_box&object=bear
 Authorization: <token>
 ngrok-skip-browser-warning: 1
 ```
@@ -183,8 +183,8 @@ uv run lerobot-rollout
   --robot.id=follower
   --robot.max_relative_target=10
   --robot.cameras={ wrist: {…640x360…}, front: {…320x240…} }
-  --policy.path=…/outputs/pulled/box_reindeer_act/checkpoints/last/pretrained_model
-  --task=Pick up the reindeer and put it in the box
+  --policy.path=…/outputs/pulled/pick_bear_mix12_act/checkpoints/last/pretrained_model
+  --task=Pick up the bear and place it in the box
 ```
 
 Inside that process, LeRobot loops at the policy's fps:
@@ -202,11 +202,16 @@ Two things worth knowing about that loop:
   along, but the policy cannot read it. That is why "which figurine" has to be a
   different policy, never a different prompt. (SmolVLA *does* read it — that is the
   real difference between the two.)
-- **`--policy.device` is not passed.** The checkpoint's `train_config.json` says
-  `cuda` because it was trained on the cloud GPU. On the laptop LeRobot sees CUDA is
-  unavailable and `auto_select_torch_device()` picks **mps** on Apple silicon, with
-  a warning line. That is normal. Add `--policy.device=mps` in `build_command()` if
-  you ever want it pinned.
+- **`--policy.device` is only passed if you ask for it.** The checkpoint's
+  `train_config.json` says `cuda` because it was trained on the cloud GPU. On the
+  laptop LeRobot sees CUDA is unavailable and `auto_select_torch_device()` picks
+  **mps** on Apple silicon, with a warning line. That is normal. Set
+  `ROLLOUT_DEVICE=mps` in `.env` to pin it instead of relying on the fallback.
+- **`--rename_map` is passed when the checkpoint carries one.** `rename_map()` reads
+  it back out of `train_config.json`, because `lerobot-rollout` ignores the map saved
+  at training time. Our ACT runs have an empty map (they trained on `front`/`wrist`
+  directly); a SmolVLA fine-tune does not, since `smolvla_base` names its cameras
+  camera1/2/3.
 - **`max_relative_target` caps every `send_action`**, so a distant target becomes a
   smooth move instead of a current spike that browns out the bus.
 
@@ -253,7 +258,7 @@ never contaminate real success rates.
 GET /tool/status
 → {"busy": false, "current": null, "pending": [],
    "last": {"run_id": "a3f1c2d4", "skill": "pick_and_box", …},
-   "spoken": "Done. Picking up the reindeer and putting it in the box is complete.
+   "spoken": "Done. Picking up the bear and putting it in the box is complete.
               My gripper is empty, which is what I expect when that goes right."}
 ```
 
@@ -396,9 +401,9 @@ Add a `[[skill]]` block to `skills.toml`, restart the server. That is all —
 [[skill]]
 name = "pick_and_box"
 object = "penguin"
-dataset = "box_penguin"
-policy = "outputs/pulled/box_penguin_act"
-task = "Pick up the penguin and put it in the box"
+dataset = "pick_penguin"
+policy = "outputs/pulled/pick_penguin_act"
+task = "Pick up the penguin and place it in the box"
 timeout_s = 30
 speaks = "Picking up the penguin and putting it in the box."
 ```
@@ -426,14 +431,26 @@ Two steps, and people forget the second:
 # measure the grasp reference     →  just capture-grasp
 ```
 
+### Bring the stack up
+
+```bash
+just up                       # server + ngrok tunnel, preflight checks, end-to-end health curl
+just up-rehearse              # the same with no arm and no policy
+```
+
+`scripts/run-voice.sh` is the one behind both. It refuses to start on a busy port or
+with no trained policy, reads the tunnel URL back from ngrok's API instead of trusting
+`.env`, checks `/health` through the public URL the way ElevenLabs will, and on Ctrl-C
+kills `uv run`'s child python as well so the port is free for the next run.
+
 ### Test without the robot
 
 ```bash
 just rehearse                 # REHEARSAL=1: every skill is a timed no-op, separate journal
 ROLLOUT_CMD=./stub.sh just voice-server   # real executor, fake rollout binary
 just skills                   # the registry, and which policies exist
-just skill pick_and_box reindeer          # one skill, no voice
-just order "pack the reindeer and Santa"  # the planner, typed
+just skill pick_and_box bear              # one skill, no voice
+just order "pack the bear and the tree"   # the planner, typed
 just stats pick_and_box       # success rates from the journal
 curl -s localhost:8787/health
 ```

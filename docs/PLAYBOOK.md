@@ -6,7 +6,7 @@ excellent policies with no voice score in one.
 
 ## Phase 1 — a complete system on one skill
 
-Target: the judge can say "pack the reindeer", the arm does it, and the robot can say how
+Target: the judge can say "pack the bear", the arm does it, and the robot can say how
 often that works.
 
 1. **Agree a camera setup with two or three other teams, now.** Pulling their episodes only
@@ -15,7 +15,7 @@ often that works.
    data is useless to you. Wrist camera plus front camera; that pair matters more for
    grasping and peg alignment than anything in the training config.
 2. Arms calibrated, `just teleop` working, both cameras resolving by name.
-3. Record **one** sub-skill: `just record box_reindeer "Pick up the reindeer and put it in the box" 50`.
+3. Record **one** sub-skill: `just record pick_bear "Pick up the bear and place it in the box" 50`.
 4. `just upload box_reindeer`, then on the cloud machine `just push box_reindeer` and
    `just train-skill box_reindeer`.
 5. `just pull outputs/train/box_reindeer_act`, then `just home` and

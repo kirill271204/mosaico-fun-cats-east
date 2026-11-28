@@ -71,6 +71,24 @@ pull path:
     mkdir -p outputs/pulled
     rsync -az --progress "{{ cloud }}:{{ cloud_dir }}/{{ path }}" outputs/pulled/
 
+# `just pull` on a run folder copies every intermediate checkpoint and its optimiser
+# state -- 2.4 GB for a 20k-step ACT run, of which only 198 MB is the policy. This
+# copies checkpoints/last/pretrained_model alone, into the layout skills.toml expects
+# (outputs/pulled/<run>/checkpoints/last/pretrained_model).
+#
+# -L matters: `last` is a symlink to the highest checkpoint on the cloud machine, so
+# without it rsync copies a dangling link and the policy looks untrained.
+
+# bring back ONLY the final weights of a training run: just pull-policy pick_bear_mix12_act
+pull-policy run:
+    mkdir -p "outputs/pulled/{{ run }}/checkpoints/last"
+    rsync -azL --progress \
+        "{{ cloud }}:{{ cloud_dir }}/outputs/train/{{ run }}/checkpoints/last/pretrained_model" \
+        "outputs/pulled/{{ run }}/checkpoints/last/"
+    @test -f "outputs/pulled/{{ run }}/checkpoints/last/pretrained_model/model.safetensors" \
+        && echo "{{ run }}: weights in place -- add it to skills.toml as policy = \"outputs/pulled/{{ run }}\"" \
+        || (echo "{{ run }}: no model.safetensors arrived, check the run name with: ssh {{ cloud }} 'ls {{ cloud_dir }}/outputs/train'" && exit 1)
+
 # show the cloud machine's training dashboard at http://localhost:<port> (Ctrl-C to stop)
 dashboard port="7860":
     @echo "Dashboard: http://localhost:{{ port }}"
@@ -91,7 +109,15 @@ _check-parquet dir:
 # ---------------------------------------------------------------- voice orchestrator
 # See ../docs/ARCHITECTURE.md and ../docs/VOICE_AGENT.md.
 
-# serve the tool endpoints the ElevenLabs agent calls (Ctrl-C to stop)
+# start the tool server AND the ngrok tunnel, check both, print the dashboard URLs
+up:
+    scripts/run-voice.sh
+
+# the same, with no arm and no policy needed: every skill is a timed no-op
+up-rehearse:
+    scripts/run-voice.sh --rehearse
+
+# serve the tool endpoints only, no tunnel (Ctrl-C to stop)
 voice-server:
     uv run python -m orchestrator.server
 

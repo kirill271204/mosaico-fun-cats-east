@@ -32,6 +32,14 @@ _pending: list[str] = []      # keys of the skills still to run in the current p
 _history: list[dict] = []     # finished runs in this session, newest last
 
 
+def _listing(items: list[str]) -> str:
+    """"a", "a and b", "a, b or c" -- spoken lists, not comma salad."""
+    items = list(dict.fromkeys(items))
+    if len(items) <= 1:
+        return items[0] if items else "nothing"
+    return f"{', '.join(items[:-1])} and {items[-1]}"
+
+
 def _run_sequence(skills, order: str) -> None:
     """Run a planned sequence on a worker thread, stopping at the first failure so
     the operator can say 'try again' instead of the arm ploughing on regardless."""
@@ -54,24 +62,50 @@ def _run_sequence(skills, order: str) -> None:
 
 # ------------------------------------------------------------------ tool handlers
 def t_list_skills(_: dict) -> dict:
+    """What the robot can do right now -- only skills with a policy on disk.
+
+    The spoken form groups objects under their skill ("pick and box the bear, the
+    snowman and the tree") rather than listing every (skill, object) pair, which at
+    seven entries is a mouthful nobody follows when it is read aloud.
+    """
     skills = [{"name": s.name, "object": s.object, "trained": s.trained,
                "timeout_s": s.timeout_s} for s in REGISTRY.skills]
-    ready = [s for s in skills if s["trained"]]
-    return {"skills": skills,
-            "spoken": ("I can " + ", ".join(
-                dict.fromkeys(s["name"].replace("_", " ") +
-                              (f" the {s['object']}" if s["object"] else "") for s in ready))
-                       + ".") if ready else "I have no trained skills loaded yet."}
+    ready = [s for s in REGISTRY.skills if s.trained]
+    if not ready:
+        return {"skills": skills, "trained": [],
+                "spoken": "I have no trained skills loaded yet."}
+
+    grouped: dict[str, list[str]] = {}
+    for s in ready:
+        grouped.setdefault(s.name, [])
+        if s.object:
+            grouped[s.name].append(s.object)
+    phrases = [f"{name.replace('_', ' ')} {_listing([f'the {o}' for o in objs])}"
+               if objs else name.replace("_", " ")
+               for name, objs in grouped.items()]
+    return {"skills": skills, "trained": [s.key for s in ready],
+            "spoken": f"I can {_listing(phrases)}."}
 
 
 def t_run_skill(body: dict) -> dict:
     name, obj = body.get("skill", ""), body.get("object")
     skill = REGISTRY.find(name, obj)
     if skill is None:
-        known = ", ".join(REGISTRY.names()).replace("_", " ")
-        return {"ok": False, "spoken": f"I do not have a skill called {name or 'that'}. I can {known}."}
+        # The usual mistake is a real skill with an object we never trained -- asking
+        # for Santa when the figurines are a bear, a snowman and a tree. Saying "I do
+        # not have a skill called pick_and_box" there is both wrong and useless, so
+        # name the objects that DO exist and let the agent offer them.
+        if REGISTRY.has_name(name) and (choices := REGISTRY.objects_for(name)):
+            have = _listing([f"the {c}" for c in choices])
+            asked = f"a {obj}" if obj else "that"
+            return {"ok": False, "options": choices,
+                    "spoken": f"I do not have {asked}. For {name.replace('_', ' ')} "
+                              f"I have {have}."}
+        known = _listing([n.replace("_", " ") for n in REGISTRY.names()])
+        return {"ok": False, "spoken": f"I do not have a skill called "
+                                       f"{name.replace('_', ' ') or 'that'}. I can {known}."}
     if not skill.trained:
-        return {"ok": False, "spoken": f"I have not been trained for {skill.key} yet."}
+        return {"ok": False, "spoken": f"I have not been trained to {skill.spoken_name} yet."}
     if RUNNER.busy:
         return {"ok": False, "spoken": "I am still moving. Tell me to stop if you want to change course."}
     threading.Thread(target=_run_sequence, args=([skill], body.get("order", "")), daemon=True).start()
@@ -97,7 +131,9 @@ def t_status(_: dict) -> dict:
         pending, last = list(_pending), (_history[-1] if _history else None)
     state = RUNNER.state()
     if state["busy"]:
-        spoken = f"Still working on {state['current_skill'].replace('_', ' ')}."
+        running = REGISTRY.by_key(state["current_skill"] or "")
+        spoken = (f"Still working on {running.spoken_name}." if running
+                  else "Still working on the current skill.")
     elif last:
         spoken = last["spoken"] + (f" {len(pending)} steps left." if pending else "")
     else:
@@ -135,7 +171,7 @@ def t_retry(body: dict) -> dict:
     if RUNNER.busy:
         return {"ok": False, "spoken": "I am still moving."}
     threading.Thread(target=_run_sequence, args=([skill], body.get("order", "")), daemon=True).start()
-    return {"ok": True, "spoken": f"Trying {skill.name.replace('_', ' ')} again."}
+    return {"ok": True, "spoken": f"Trying {skill.spoken_name} again."}
 
 
 def t_stop(_: dict) -> dict:

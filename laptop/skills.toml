@@ -1,0 +1,75 @@
+# Sub-skill registry. One entry per trained policy.
+#
+# Keep skills SHORT and single-purpose: one grasp, one place, one push. Short skills
+# train faster, succeed more often, and can be retried individually. ACT cannot read
+# the task string, so "which figurine" must be a different policy (or a different
+# object entry pointing at the same multi-object policy) -- never a different prompt.
+#
+# `policy` is a run folder as `just pull` leaves it; the executor appends
+# /checkpoints/last/pretrained_model itself.
+# `dataset` is the demo dataset name: data/<dataset> on the laptop,
+# outputs/<dataset> on the cloud machine, <TEAM>_<dataset>_episode_* in Mosaico.
+
+# ---------------------------------------------------------------- task 1: toy packing
+[[skill]]
+name = "pick_and_box"
+object = "reindeer"
+dataset = "box_reindeer"
+policy = "outputs/pulled/box_reindeer_act"
+task = "Pick up the reindeer and put it in the box"
+timeout_s = 30
+speaks = "Picking up the reindeer and putting it in the box."
+
+[[skill]]
+name = "pick_and_box"
+object = "snowman"
+dataset = "box_snowman"
+policy = "outputs/pulled/box_snowman_act"
+task = "Pick up the snowman and put it in the box"
+timeout_s = 30
+speaks = "Picking up the snowman and putting it in the box."
+
+[[skill]]
+name = "pick_and_box"
+object = "santa"
+dataset = "box_santa"
+policy = "outputs/pulled/box_santa_act"
+task = "Pick up Santa and put it in the box"
+timeout_s = 30
+speaks = "Picking up Santa and putting it in the box."
+
+# ---------------------------------------------------------------- task 3: cube tower
+[[skill]]
+name = "stack_cube"
+dataset = "stack_cube"
+policy = "outputs/pulled/stack_cube_act"
+task = "Place the cube on top of the stack"
+timeout_s = 30
+speaks = "Placing a cube on the stack."
+
+[[skill]]
+name = "push_stack"
+dataset = "push_stack"
+policy = "outputs/pulled/push_stack_act"
+task = "Push the stack of cubes"
+timeout_s = 15
+speaks = "Pushing the stack."
+
+# ---------------------------------------------------------------- task 2: shape rack
+[[skill]]
+name = "place_on_rack"
+object = "circle"
+dataset = "rack_circle"
+policy = "outputs/pulled/rack_circle_act"
+task = "Put the circle shape on the rack"
+timeout_s = 35
+speaks = "Putting the circle on the rack."
+
+[[skill]]
+name = "place_on_rack"
+object = "square"
+dataset = "rack_square"
+policy = "outputs/pulled/rack_square_act"
+task = "Put the square shape on the rack"
+timeout_s = 35
+speaks = "Putting the square on the rack."

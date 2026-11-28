@@ -87,3 +87,38 @@ rollout run task:
 # Mosaico can't read MP4 videos: refuse a dataset whose images aren't stored in its parquet files
 _check-parquet dir:
     @python3 -c 'import json,sys; d=sys.argv[1]; f=json.load(open(d+"/meta/info.json"))["features"]; v=[k for k,x in f.items() if x.get("dtype")=="video"]; sys.exit(f"{d} stores {v} as MP4 video, which Mosaico cannot read: re-record with just record") if v else print(f"{d}: images stored in parquet")' "{{ dir }}"
+
+# ---------------------------------------------------------------- voice orchestrator
+# See ../docs/ARCHITECTURE.md and ../docs/VOICE_AGENT.md.
+
+# serve the tool endpoints the ElevenLabs agent calls (Ctrl-C to stop)
+voice-server:
+    uv run python -m orchestrator.server
+
+# which sub-skills are registered, and which have a trained policy
+skills:
+    uv run python -m orchestrator.cli skills
+
+# run one sub-skill on the arm: just skill pick_and_box reindeer
+skill name object="":
+    uv run python -m orchestrator.cli run {{ name }} {{ object }}
+
+# plan and run a spoken-style instruction, typed: just order "pack the reindeer and Santa"
+order sentence:
+    uv run python -m orchestrator.cli order {{ quote(sentence) }}
+
+# grade the last rollout: just mark success | just mark failure "dropped it"
+mark outcome notes="":
+    uv run python -m orchestrator.cli mark {{ outcome }} {{ notes }}
+
+# success rate of a sub-skill from the rollout journal: just stats pick_and_box
+stats name="":
+    uv run python -m orchestrator.cli stats {{ name }}
+
+# how many episodes we and every other team have in Mosaico (asks the cloud machine)
+data-report:
+    uv run python -m orchestrator.cli data
+
+# copy the rollout journal to the cloud machine, so the evaluation record is backed up
+upload-journal:
+    rsync -az --progress outputs/journal "{{ cloud }}:{{ cloud_dir }}/outputs/"

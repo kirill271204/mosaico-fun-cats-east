@@ -1,0 +1,206 @@
+"""Run exactly one sub-skill on the follower arm, bounded in time.
+
+The command is built to match the `just rollout` recipe, which is the one path in
+this repo known to work on the arm, so there is a single place to fix if LeRobot's
+flags change. Each run is a fresh `lerobot-rollout` process: that costs a few
+seconds of model load and camera open, but it means a wedged skill can be killed
+and retried without taking the rest of the system down.
+
+TODO at the event, in this order:
+  1. `uv run lerobot-rollout --help` -- if it has a native episode/step limit, use
+     it instead of the wall-clock stop in _stop(); a policy stopped mid-motion
+     leaves the arm wherever it was.
+  2. Time one call (`just skill stack_cube`). If startup is over ~8 s, the demo
+     will drag between skills: move to a warm process that loads every policy and
+     opens the cameras once, and keep this subprocess path as the fallback.
+"""
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import threading
+import time
+from dataclasses import dataclass
+
+from . import journal
+from .config import LAPTOP_DIR, Skill, setting
+
+
+@dataclass
+class Result:
+    run_id: str
+    skill: str
+    object: str | None
+    duration_s: float
+    stopped_by: str          # finished | timeout | aborted | error
+    returncode: int | None
+    spoken: str
+    detail: str = ""
+
+    @property
+    def ok(self) -> bool:
+        """The process ran to its time budget without crashing. NOT task success:
+        only a human (or the judge) can say whether the toy ended up in the box."""
+        return self.stopped_by in ("finished", "timeout")
+
+
+def resolve_cameras() -> str:
+    """The --robot.cameras value, looked up by name like scripts/resolve-cameras.sh."""
+    if cams := setting("CAMERAS"):
+        return cams
+    script = LAPTOP_DIR / "scripts" / "resolve-cameras.sh"
+    env = {**os.environ, "WRIST_CAM_NAME": setting("WRIST_CAM_NAME", "Innomaker"),
+           "FRONT_CAM_NAME": setting("FRONT_CAM_NAME", "C270")}
+    proc = subprocess.run([str(script)], capture_output=True, text=True, env=env, cwd=LAPTOP_DIR)
+    if proc.returncode != 0:
+        raise RuntimeError(f"camera lookup failed: {proc.stderr.strip()}")
+    return proc.stdout.strip()
+
+
+def build_command(skill: Skill, cameras: str) -> list[str]:
+    # ROLLOUT_CMD lets you point this at a stub script to test the voice stack with
+    # no arm attached, and at a different runner if lerobot-rollout is replaced.
+    return [
+        *setting("ROLLOUT_CMD", "uv run lerobot-rollout").split(),
+        "--strategy.type=base",
+        "--robot.type=so101_follower",
+        f"--robot.port={setting('FOLLOWER_PORT', '/dev/ttyACM0')}",
+        f"--robot.id={setting('FOLLOWER_ID', 'follower')}",
+        f"--robot.max_relative_target={setting('MAX_RELATIVE_TARGET', '10')}",
+        f"--robot.cameras={cameras}",
+        f"--policy.path={skill.policy_path}",
+        f"--task={skill.task}",
+    ]
+
+
+class SkillRunner:
+    """Serialises skill execution: one arm, so one skill at a time."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._proc: subprocess.Popen | None = None
+        self._current: Skill | None = None
+        self._abort = threading.Event()
+        self.last_result: Result | None = None
+
+    @property
+    def busy(self) -> bool:
+        return self._current is not None
+
+    def state(self) -> dict:
+        return {
+            "busy": self.busy,
+            "current_skill": self._current.key if self._current else None,
+            "last_run": journal.last(),
+        }
+
+    def abort(self) -> bool:
+        """Stop the running skill. Returns False if nothing was running."""
+        self._abort.set()
+        proc, cur = self._proc, self._current
+        if proc is None or cur is None:
+            return False
+        self._stop(proc)
+        return True
+
+    def run(self, skill: Skill, source: str = "voice", order: str = "",
+            timeout_s: float | None = None) -> Result:
+        if not skill.trained:
+            return self._fail(skill, "error",
+                              f"I do not have a trained policy for {skill.name} yet.",
+                              f"missing {skill.policy_path}")
+        if self._lock.locked():
+            return self._fail(skill, "error",
+                              f"I am still busy with {self._current.name if self._current else 'a skill'}. "
+                              "Tell me to stop first.", "runner busy")
+        with self._lock:
+            try:
+                cameras = resolve_cameras()
+            except RuntimeError as exc:
+                return self._fail(skill, "error",
+                                  "I cannot see: one of my cameras is not connected.", str(exc))
+
+            rec = journal.Rollout(
+                skill=skill.name, object=skill.object, policy=skill.policy,
+                dataset=skill.dataset, task=skill.task, source=source, order=order,
+            )
+            budget = timeout_s or skill.timeout_s
+            self._abort.clear()
+            self._current = skill
+            cmd = build_command(skill, cameras)
+            print(f"[executor] {skill.key}: {' '.join(cmd)}", flush=True)
+
+            start = time.monotonic()
+            stopped_by, rc, detail = "finished", None, ""
+            try:
+                self._proc = subprocess.Popen(
+                    cmd, cwd=LAPTOP_DIR, env={**os.environ, "HF_HUB_OFFLINE": "1"},
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                    start_new_session=True,  # own process group, so we kill the whole uv tree
+                )
+                try:
+                    out, _ = self._proc.communicate(timeout=budget)
+                    rc = self._proc.returncode
+                    detail = (out or "")[-2000:]
+                    if rc != 0:
+                        stopped_by = "aborted" if self._abort.is_set() else "error"
+                except subprocess.TimeoutExpired:
+                    stopped_by = "timeout"
+                    self._stop(self._proc)
+                    rc = self._proc.returncode
+            except FileNotFoundError as exc:
+                stopped_by, detail = "error", str(exc)
+            finally:
+                duration = round(time.monotonic() - start, 1)
+                self._proc, self._current = None, None
+
+            if self._abort.is_set():
+                stopped_by = "aborted"
+
+            rec.duration_s = duration
+            rec.outcome = {"finished": "unknown", "timeout": "unknown",
+                           "aborted": "aborted", "error": "error"}[stopped_by]
+            rec.notes = detail.splitlines()[-1][:200] if stopped_by == "error" and detail else ""
+            journal.append(rec)
+
+            spoken = {
+                "finished": f"Done. {skill.narration().rstrip('.')} is complete.",
+                "timeout": "That is as far as I got in the time I allow myself.",
+                "aborted": "Stopped.",
+                "error": "Something went wrong while I was moving.",
+            }[stopped_by]
+            self.last_result = Result(rec.run_id, skill.name, skill.object, duration,
+                                      stopped_by, rc, spoken, detail)
+            return self.last_result
+
+    # ------------------------------------------------------------------ internals
+    def _stop(self, proc: subprocess.Popen) -> None:
+        """SIGINT first so LeRobot can release the motor bus and the cameras, then
+        SIGKILL. Skipping the SIGINT leaves the serial port open and the next skill
+        cannot connect to the arm."""
+        for sig, grace in ((signal.SIGINT, 5.0), (signal.SIGTERM, 3.0)):
+            if proc.poll() is not None:
+                return
+            try:
+                os.killpg(os.getpgid(proc.pid), sig)
+            except (ProcessLookupError, PermissionError):
+                return
+            try:
+                proc.wait(timeout=grace)
+                return
+            except subprocess.TimeoutExpired:
+                continue
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+    def _fail(self, skill: Skill, stopped_by: str, spoken: str, detail: str) -> Result:
+        rec = journal.Rollout(skill=skill.name, object=skill.object, policy=skill.policy,
+                              dataset=skill.dataset, task=skill.task, outcome="error",
+                              duration_s=0.0, notes=detail[:200])
+        journal.append(rec)
+        self.last_result = Result(rec.run_id, skill.name, skill.object, 0.0,
+                                  stopped_by, None, spoken, detail)
+        return self.last_result

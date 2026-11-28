@@ -1,0 +1,237 @@
+"""HTTP tool endpoints for the ElevenLabs voice agent. Standard library only.
+
+Design point that matters more than anything else here: a skill takes 20-35 seconds,
+and a voice agent that blocks that long on a tool call goes silent and the
+conversation dies. So `run_skill` and `plan_and_run` START the motion and return
+immediately with a sentence to say out loud; the agent then calls `status` to find
+out how it went. Every response carries a `spoken` field meant to be read verbatim.
+
+Run it with:  just voice-server          (laptop/)
+Expose it to ElevenLabs with a tunnel, e.g.  cloudflared tunnel --url http://localhost:8787
+Set VOICE_TOKEN in laptop/.env to require  Authorization: Bearer <token>  on every call.
+"""
+from __future__ import annotations
+
+import json
+import threading
+import traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from . import bridge, journal
+from .config import load_registry, setting
+from .executor import SkillRunner
+from .planner import plan
+
+REGISTRY = load_registry()
+RUNNER = SkillRunner()
+_queue_lock = threading.Lock()
+_pending: list[str] = []      # keys of the skills still to run in the current plan
+_history: list[dict] = []     # finished runs in this session, newest last
+
+
+def _run_sequence(skills, order: str) -> None:
+    """Run a planned sequence on a worker thread, stopping at the first failure so
+    the operator can say 'try again' instead of the arm ploughing on regardless."""
+    global _pending
+    with _queue_lock:
+        _pending = [s.key for s in skills]
+    for skill in skills:
+        result = RUNNER.run(skill, source="voice", order=order)
+        with _queue_lock:
+            if skill.key in _pending:
+                _pending.remove(skill.key)
+            _history.append({"run_id": result.run_id, "skill": result.skill,
+                             "object": result.object, "stopped_by": result.stopped_by,
+                             "duration_s": result.duration_s, "spoken": result.spoken})
+        if not result.ok:
+            with _queue_lock:
+                _pending = []
+            return
+
+
+# ------------------------------------------------------------------ tool handlers
+def t_list_skills(_: dict) -> dict:
+    skills = [{"name": s.name, "object": s.object, "trained": s.trained,
+               "timeout_s": s.timeout_s} for s in REGISTRY.skills]
+    ready = [s for s in skills if s["trained"]]
+    return {"skills": skills,
+            "spoken": ("I can " + ", ".join(
+                dict.fromkeys(s["name"].replace("_", " ") +
+                              (f" the {s['object']}" if s["object"] else "") for s in ready))
+                       + ".") if ready else "I have no trained skills loaded yet."}
+
+
+def t_run_skill(body: dict) -> dict:
+    name, obj = body.get("skill", ""), body.get("object")
+    skill = REGISTRY.find(name, obj)
+    if skill is None:
+        known = ", ".join(REGISTRY.names()).replace("_", " ")
+        return {"ok": False, "spoken": f"I do not have a skill called {name or 'that'}. I can {known}."}
+    if not skill.trained:
+        return {"ok": False, "spoken": f"I have not been trained for {skill.key} yet."}
+    if RUNNER.busy:
+        return {"ok": False, "spoken": "I am still moving. Tell me to stop if you want to change course."}
+    threading.Thread(target=_run_sequence, args=([skill], body.get("order", "")), daemon=True).start()
+    return {"ok": True, "started": skill.key, "spoken": skill.narration()}
+
+
+def t_plan_and_run(body: dict) -> dict:
+    """For the single big instruction: 'pack the reindeer, the snowman and Santa.'
+    Prefer letting the agent chain run_skill itself -- it handles novel phrasing far
+    better than this parser. This endpoint exists so the system also works typed."""
+    order = body.get("order", "")
+    p = plan(order, REGISTRY)
+    if not p.steps or p.unmatched:
+        return {"ok": False, "unmatched": p.unmatched, "spoken": p.spoken}
+    if RUNNER.busy:
+        return {"ok": False, "spoken": "I am still moving. Tell me to stop first."}
+    threading.Thread(target=_run_sequence, args=(p.steps, order), daemon=True).start()
+    return {"ok": True, "steps": [s.key for s in p.steps], "spoken": p.spoken}
+
+
+def t_status(_: dict) -> dict:
+    with _queue_lock:
+        pending, last = list(_pending), (_history[-1] if _history else None)
+    state = RUNNER.state()
+    if state["busy"]:
+        spoken = f"Still working on {state['current_skill'].replace('_', ' ')}."
+    elif last:
+        spoken = last["spoken"] + (f" {len(pending)} steps left." if pending else "")
+    else:
+        spoken = "I am idle and waiting for an instruction."
+    return {"busy": state["busy"], "current": state["current_skill"],
+            "pending": pending, "last": last, "spoken": spoken}
+
+
+def t_mark(body: dict) -> dict:
+    """'Good' / 'no, that was wrong' -- the grading that makes success rates real."""
+    outcome = str(body.get("outcome", "")).lower()
+    aliases = {"good": "success", "yes": "success", "correct": "success", "ok": "success",
+               "bad": "failure", "no": "failure", "wrong": "failure"}
+    outcome = aliases.get(outcome, outcome)
+    if outcome not in ("success", "failure"):
+        return {"ok": False, "spoken": "Tell me whether that run was a success or a failure."}
+    run_id = body.get("run_id") or (_history[-1]["run_id"] if _history else None)
+    if not run_id:
+        return {"ok": False, "spoken": "I have no run to grade yet."}
+    rec = journal.mark(run_id, outcome, str(body.get("notes", "")))
+    if rec is None:
+        return {"ok": False, "spoken": "I could not find that run in my log."}
+    return {"ok": True, "run_id": run_id, "outcome": outcome,
+            "spoken": "Noted, I logged that as a success." if outcome == "success"
+                      else "Noted, I logged that as a failure."}
+
+
+def t_retry(body: dict) -> dict:
+    last = journal.last()
+    if last is None:
+        return {"ok": False, "spoken": "I have not done anything to retry."}
+    skill = REGISTRY.find(last["skill"], last.get("object"))
+    if skill is None:
+        return {"ok": False, "spoken": "That skill is no longer in my list."}
+    if RUNNER.busy:
+        return {"ok": False, "spoken": "I am still moving."}
+    threading.Thread(target=_run_sequence, args=([skill], body.get("order", "")), daemon=True).start()
+    return {"ok": True, "spoken": f"Trying {skill.name.replace('_', ' ')} again."}
+
+
+def t_stop(_: dict) -> dict:
+    stopped = RUNNER.abort()
+    return {"ok": True, "stopped": stopped,
+            "spoken": "Stopped." if stopped else "I was not moving."}
+
+
+def t_self_assessment(body: dict) -> dict:
+    """'How sure are you?' / 'How did your last runs go?' -- answered from the
+    rollout journal, which is the robot's own record of its own behaviour."""
+    s = journal.stats(skill=body.get("skill") or None, obj=body.get("object") or None,
+                      last_n=int(body.get("last_n", 10)))
+    return {"stats": s, "spoken": journal.spoken_stats(s)}
+
+
+def t_data_report(_: dict) -> dict:
+    """'How much training data do you have?' -- a live query to Mosaico via the
+    cloud machine, covering both our episodes and every team's."""
+    datasets = [s.dataset for s in REGISTRY.skills if s.dataset]
+    report = bridge.dataset_report(sorted(set(datasets)))
+    return {"report": report, "spoken": bridge.spoken_report(report)}
+
+
+TOOLS = {
+    "list_skills": t_list_skills,
+    "run_skill": t_run_skill,
+    "plan_and_run": t_plan_and_run,
+    "status": t_status,
+    "mark": t_mark,
+    "retry": t_retry,
+    "stop": t_stop,
+    "self_assessment": t_self_assessment,
+    "data_report": t_data_report,
+}
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "so101-voice/1.0"
+
+    def _send(self, code: int, payload: dict) -> None:
+        body = json.dumps(payload).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _authorised(self) -> bool:
+        token = setting("VOICE_TOKEN")
+        if not token:
+            return True
+        return self.headers.get("Authorization", "") == f"Bearer {token}"
+
+    def do_GET(self) -> None:  # noqa: N802
+        if self.path.rstrip("/") in ("/health", ""):
+            return self._send(200, {"ok": True, "tools": sorted(TOOLS)})
+        if self.path.rstrip("/") == "/state":
+            return self._send(200, RUNNER.state())
+        self._send(404, {"error": "unknown path", "tools": sorted(TOOLS)})
+
+    def do_POST(self) -> None:  # noqa: N802
+        if not self._authorised():
+            return self._send(401, {"error": "bad or missing bearer token"})
+        tool = self.path.rstrip("/").removeprefix("/tool/")
+        handler = TOOLS.get(tool)
+        if handler is None:
+            return self._send(404, {"error": f"no tool {tool!r}", "tools": sorted(TOOLS)})
+        try:
+            raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            body = json.loads(raw) if raw else {}
+            if not isinstance(body, dict):
+                raise ValueError("body must be a JSON object")
+        except (ValueError, json.JSONDecodeError) as exc:
+            return self._send(400, {"error": f"bad JSON body: {exc}"})
+        try:
+            self._send(200, handler(body))
+        except Exception as exc:  # a crash here must not kill the conversation
+            traceback.print_exc()
+            self._send(200, {"ok": False, "error": repr(exc),
+                             "spoken": "Something in my control software failed. "
+                                       "I am not moving."})
+
+    def log_message(self, fmt: str, *args) -> None:
+        print(f"[voice] {self.address_string()} {fmt % args}", flush=True)
+
+
+def main() -> None:
+    host = setting("VOICE_HOST", "0.0.0.0")
+    port = int(setting("VOICE_PORT", "8787"))
+    ready = [s.key for s in REGISTRY.skills if s.trained]
+    print(f"[voice] {len(REGISTRY.skills)} skills registered, {len(ready)} trained: "
+          f"{', '.join(ready) or 'none'}")
+    print(f"[voice] listening on http://{host}:{port}  tools: {', '.join(sorted(TOOLS))}")
+    if not setting("VOICE_TOKEN"):
+        print("[voice] no VOICE_TOKEN set: anyone who can reach this port can move the arm")
+    ThreadingHTTPServer((host, port), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

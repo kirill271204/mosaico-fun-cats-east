@@ -1,0 +1,101 @@
+"""Drive the orchestrator by typing, with no microphone and no API key.
+
+    uv run python -m orchestrator.cli skills
+    uv run python -m orchestrator.cli run pick_and_box reindeer
+    uv run python -m orchestrator.cli order "pack the reindeer, the snowman and Santa"
+    uv run python -m orchestrator.cli mark success
+    uv run python -m orchestrator.cli stats pick_and_box
+    uv run python -m orchestrator.cli data
+
+Use this to prove the robot half works before the voice half exists. Everything it
+prints under "SPOKEN" is exactly what the voice agent would say.
+"""
+from __future__ import annotations
+
+import json
+import sys
+
+from . import bridge, journal
+from .config import load_registry
+from .executor import SkillRunner
+from .planner import plan
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    cmd, args = argv[0], argv[1:]
+    registry = load_registry()
+
+    if cmd == "skills":
+        for s in registry.skills:
+            flag = "trained" if s.trained else "NO POLICY"
+            print(f"{s.key:<28} {flag:<10} {s.timeout_s:>4.0f}s  {s.policy}")
+        return 0
+
+    if cmd == "run":
+        if not args:
+            print("usage: run <skill> [object]")
+            return 2
+        skill = registry.find(args[0], args[1] if len(args) > 1 else None)
+        if skill is None:
+            print(f"no such skill: {' '.join(args)}; known: {', '.join(registry.names())}")
+            return 2
+        result = SkillRunner().run(skill, source="cli")
+        print(f"\n{result.stopped_by} in {result.duration_s}s  run_id={result.run_id}")
+        print(f"SPOKEN: {result.spoken}")
+        print("Grade it:  uv run python -m orchestrator.cli mark success|failure")
+        return 0 if result.ok else 1
+
+    if cmd == "order":
+        p = plan(" ".join(args), registry)
+        print(f"SPOKEN: {p.spoken}")
+        if not p.steps or p.unmatched:
+            print(f"unmatched: {p.unmatched}")
+            return 2
+        runner = SkillRunner()
+        for i, skill in enumerate(p.steps, 1):
+            print(f"\n--- step {i}/{len(p.steps)}: {skill.key} ---")
+            result = runner.run(skill, source="cli", order=" ".join(args))
+            print(f"SPOKEN: {result.spoken}")
+            if not result.ok:
+                print("stopping the plan here")
+                return 1
+        return 0
+
+    if cmd == "mark":
+        if not args:
+            print("usage: mark success|failure [notes...]")
+            return 2
+        last = journal.last()
+        if last is None:
+            print("nothing to grade")
+            return 1
+        rec = journal.mark(last["run_id"], args[0], " ".join(args[1:]))
+        print(f"{rec['run_id']} {rec['skill']} -> {rec['outcome']}")
+        return 0
+
+    if cmd == "stats":
+        s = journal.stats(skill=args[0] if args else None,
+                          obj=args[1] if len(args) > 1 else None)
+        print(json.dumps(s, indent=2))
+        print(f"SPOKEN: {journal.spoken_stats(s)}")
+        return 0
+
+    if cmd == "data":
+        datasets = sorted({s.dataset for s in registry.skills if s.dataset})
+        report = bridge.dataset_report(datasets)
+        for ds, row in report.items():
+            print(f"{ds:<20} ours={row['ours']}  all_teams={row['all_teams']}"
+                  + (f"  error={row['error']}" if row["error"] else ""))
+        print(f"SPOKEN: {bridge.spoken_report(report)}")
+        return 0
+
+    print(f"unknown command {cmd!r}")
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

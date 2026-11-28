@@ -6,6 +6,9 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 
 # never contact the Hugging Face Hub: datasets and models stay on this computer
 export HF_HUB_OFFLINE := "1"
+# the team's arm calibration lives in the repo (calibration/), so every laptop drives the arms identically;
+# `just calibrate` writes here too, and the change shows up in git
+export HF_LEROBOT_CALIBRATION := env("HF_LEROBOT_CALIBRATION", justfile_directory() / "calibration")
 
 cloud := env("CLOUD_HOST", "hackathon")
 cloud_dir := env("CLOUD_DIR", "hackathon-physical-education-vol1/cloud")
@@ -74,9 +77,12 @@ dashboard port="7860":
     ssh -t -L {{ port }}:127.0.0.1:7860 {{ cloud }} 'bash -lc "cd {{ cloud_dir }} && just dashboard"'
 
 # run a trained policy on the arm: just rollout outputs/pulled/pick_act "Pick up the red cube"
+# lerobot-rollout ignores the camera rename map saved at training time (SmolVLA needs it), so it is read back from the checkpoint
 rollout run task:
+    ckpt="{{ run }}/checkpoints/last/pretrained_model"; \
+    rename=$(python3 -c 'import json,sys; m=json.load(open(sys.argv[1])).get("rename_map") or {}; print(json.dumps(m) if m else "")' "$ckpt/train_config.json"); \
     uv run lerobot-rollout --strategy.type=base {{ _robot }} {{ _cams }} \
-        --policy.path="{{ run }}/checkpoints/last/pretrained_model" --task={{ quote(task) }}
+        --policy.path="$ckpt" --task={{ quote(task) }} ${rename:+--rename_map="$rename"}
 
 # Mosaico can't read MP4 videos: refuse a dataset whose images aren't stored in its parquet files
 _check-parquet dir:

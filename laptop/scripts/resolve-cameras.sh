@@ -9,6 +9,7 @@
 # Override: set CAMERAS in .env to skip the lookup.
 # Names (substring match, as shown by `system_profiler SPCameraDataType`):
 #   WRIST_CAM_NAME (default Innomaker), FRONT_CAM_NAME (default C270)
+# Frame sizes: WRIST_CAM_SIZE (default 640x360), FRONT_CAM_SIZE (default 320x240), as WIDTHxHEIGHT.
 set -uo pipefail
 
 if [[ -n "${CAMERAS:-}" ]]; then
@@ -38,10 +39,19 @@ if wrist is None or front is None:
     )
     sys.exit(1)
 
-fmt = "width: 640, height: 480, fps: 30"
+# Small frames keep datasets light (PNG frames upload slowly over venue wifi). Tested 28 Nov:
+# the Innomaker wrist cam only delivers its native modes (smallest 640x360; 320x240 is refused),
+# the C270 front cam does 320x240 at 30 fps. Together: half the data of 640x480 on both.
+# Recording and rollout MUST use the same sizes: never change them between a dataset and its policy.
+def size(var, default):
+    w, h = os.environ.get(var, default).lower().split("x")
+    return f"width: {int(w)}, height: {int(h)}, fps: 30"
+
+wrist_fmt = size("WRIST_CAM_SIZE", "640x360")
+front_fmt = size("FRONT_CAM_SIZE", "320x240")
 print(
-    f"{{ wrist: {{type: opencv, index_or_path: {wrist}, {fmt}}}, "
-    f"front: {{type: opencv, index_or_path: {front}, {fmt}}} }}",
+    f"{{ wrist: {{type: opencv, index_or_path: {wrist}, {wrist_fmt}}}, "
+    f"front: {{type: opencv, index_or_path: {front}, {front_fmt}}} }}",
     end="",
 )
 '

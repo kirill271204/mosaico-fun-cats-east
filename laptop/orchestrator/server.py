@@ -12,6 +12,7 @@ Set VOICE_TOKEN in laptop/.env to require  Authorization: Bearer <token>  on eve
 """
 from __future__ import annotations
 
+import errno
 import json
 import threading
 import traceback
@@ -298,12 +299,30 @@ def main() -> None:
     host = setting("VOICE_HOST", "0.0.0.0")
     port = int(setting("VOICE_PORT", "8787"))
     ready = [s.key for s in REGISTRY.skills if s.trained]
+
+    # Bind before announcing anything, so a failure is not buried under a banner that
+    # claims the server is listening. An already-running instance is the common cause,
+    # and it is usually one the operator forgot in another terminal.
+    try:
+        httpd = ThreadingHTTPServer((host, port), Handler)
+    except OSError as exc:
+        if exc.errno != errno.EADDRINUSE:
+            raise
+        print(f"[voice] port {port} is already in use: another voice-server is probably "
+              f"still running.\n"
+              f"        find it:  lsof -nP -iTCP:{port} -sTCP:LISTEN\n"
+              f"        stop it:  kill $(lsof -t -iTCP:{port} -sTCP:LISTEN)\n"
+              f"        or use a different port:  VOICE_PORT={port + 1} just voice-server\n"
+              f"        Note an older instance still uses the .env it started with, so "
+              f"it will not have picked up a VOICE_TOKEN you set since.")
+        raise SystemExit(1) from None
+
     print(f"[voice] {len(REGISTRY.skills)} skills registered, {len(ready)} trained: "
           f"{', '.join(ready) or 'none'}")
     print(f"[voice] listening on http://{host}:{port}  tools: {', '.join(sorted(TOOLS))}")
     if not setting("VOICE_TOKEN"):
         print("[voice] no VOICE_TOKEN set: anyone who can reach this port can move the arm")
-    ThreadingHTTPServer((host, port), Handler).serve_forever()
+    httpd.serve_forever()
 
 
 if __name__ == "__main__":

@@ -41,12 +41,24 @@ def plan(order: str, registry: Registry) -> Plan:
     steps: list[Skill] = []
     unmatched: list[str] = []
 
-    # 1. objects named explicitly, in the order the sentence mentions them
+    # 1. objects named explicitly, in the order the sentence mentions them.
+    # Aliases count too, so "pack the polar bear and the Christmas three" plans the
+    # same two steps as "pack the bear and the tree" -- the registry already has to
+    # understand spoken phrasing for the voice path, and this is the typed one.
+    # Longest phrase first, so "polar bear" is consumed before the bare "bear" in it
+    # can match separately and queue the skill twice.
     hits: list[tuple[int, Skill]] = []
-    for skill in registry.skills:
-        if not skill.object:
-            continue
-        for m in re.finditer(rf"\b{re.escape(skill.object)}s?\b", text):
+    claimed: list[tuple[int, int]] = []
+    named = sorted(
+        ((phrase, skill) for skill in registry.skills if skill.object
+         for phrase in (skill.object, *skill.aliases)),
+        key=lambda ps: -len(ps[0]),
+    )
+    for phrase, skill in named:
+        for m in re.finditer(rf"\b{re.escape(phrase)}s?\b", text):
+            if any(start < m.end() and m.start() < end for start, end in claimed):
+                continue      # these words already named an object
+            claimed.append((m.start(), m.end()))
             hits.append((m.start(), skill))
     steps.extend(s for _, s in sorted(hits, key=lambda h: h[0]))
 

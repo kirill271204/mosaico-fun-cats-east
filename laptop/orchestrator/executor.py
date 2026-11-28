@@ -23,7 +23,7 @@ import threading
 import time
 from dataclasses import dataclass
 
-from . import homing, journal
+from . import grasp, homing, journal
 from .config import LAPTOP_DIR, Registry, Skill, load_registry, setting
 
 
@@ -37,6 +37,8 @@ class Result:
     returncode: int | None
     spoken: str
     detail: str = ""
+    graded_by: str | None = None       # set when the gripper settled it
+    gripper_pos: float | None = None
 
     @property
     def ok(self) -> bool:
@@ -176,7 +178,6 @@ class SkillRunner:
             rec.outcome = {"finished": "unknown", "timeout": "unknown",
                            "aborted": "aborted", "error": "error"}[stopped_by]
             rec.notes = detail.splitlines()[-1][:200] if stopped_by == "error" and detail else ""
-            journal.append(rec)
 
             spoken = {
                 "finished": f"Done. {skill.narration().rstrip('.')} is complete.",
@@ -184,8 +185,25 @@ class SkillRunner:
                 "aborted": "Stopped.",
                 "error": "Something went wrong while I was moving.",
             }[stopped_by]
+
+            # Ask the gripper what actually happened. Only a failure it can see gets
+            # graded automatically -- see grasp.py for why "empty" is not proof of
+            # success. A human `mark` later still overrides this.
+            if stopped_by in ("finished", "timeout"):
+                g = grasp.check(self.registry.grasp)
+                rec.gripper_pos = g.value
+                print(f"[executor] grasp: {g.verdict} ({g.detail})", flush=True)
+                auto_outcome, auto_spoken = grasp.grade(skill, g)
+                if auto_outcome:
+                    rec.outcome, rec.graded_by = auto_outcome, "auto"
+                    rec.notes = (rec.notes + " " + g.detail).strip()
+                if auto_spoken:
+                    spoken += " " + auto_spoken
+
+            journal.append(rec)
             self.last_result = Result(rec.run_id, skill.name, skill.object, duration,
-                                      stopped_by, rc, spoken, detail)
+                                      stopped_by, rc, spoken, detail,
+                                      rec.graded_by, rec.gripper_pos)
             return self.last_result
 
     # ------------------------------------------------------------------ internals

@@ -22,6 +22,20 @@ class HomeConfig:
 
 
 @dataclass(frozen=True)
+class GraspConfig:
+    """Reference values for reading the gripper as a grasp sensor.
+
+    `empty_pos` is where the gripper sits when commanded shut on nothing, and
+    `margin` is how far past that counts as "the jaws are held apart by an object".
+    Both depend on calibration and object size, so they are measured on the real arm
+    with `just capture-grasp` rather than assumed.
+    """
+    enabled: bool = False
+    empty_pos: float | None = None
+    margin: float = 4.0
+
+
+@dataclass(frozen=True)
 class Skill:
     name: str
     policy: str
@@ -32,6 +46,9 @@ class Skill:
     speaks: str = ""
     # None means "follow [home].enabled"; set per skill to force or skip homing.
     home_first: bool | None = None
+    # True for a skill that should finish with the object still in the gripper.
+    # Default False: put-it-somewhere skills end empty-handed.
+    ends_holding: bool = False
 
     @property
     def key(self) -> str:
@@ -54,6 +71,7 @@ class Skill:
 class Registry:
     skills: list[Skill] = field(default_factory=list)
     home: HomeConfig = field(default_factory=HomeConfig)
+    grasp: GraspConfig = field(default_factory=GraspConfig)
 
     def homes_before(self, skill: Skill) -> bool:
         """Whether to run the scripted home move before this skill."""
@@ -97,6 +115,7 @@ def load_registry(path: Path | None = None) -> Registry:
                 timeout_s=float(entry.get("timeout_s", 30.0)),
                 speaks=str(entry.get("speaks", "")),
                 home_first=entry.get("home_first"),
+                ends_holding=bool(entry.get("ends_holding", False)),
             )
         )
 
@@ -110,7 +129,14 @@ def load_registry(path: Path | None = None) -> Registry:
         timeout_s=float(home_raw.get("timeout_s", 10.0)),
         fps=float(home_raw.get("fps", 30.0)),
     )
-    return Registry(skills, home)
+    grasp_raw = raw.get("grasp", {})
+    empty = grasp_raw.get("empty_pos")
+    grasp = GraspConfig(
+        enabled=bool(grasp_raw.get("enabled", False)),
+        empty_pos=float(empty) if empty is not None else None,
+        margin=float(grasp_raw.get("margin", 4.0)),
+    )
+    return Registry(skills, home, grasp)
 
 
 # ---------------------------------------------------------------------- settings

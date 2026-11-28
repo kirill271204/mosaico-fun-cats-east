@@ -103,6 +103,14 @@ skills:
 capture-home:
     uv run python -m orchestrator.cli capture-home
 
+# measure the gripper's empty and holding values, for automatic grasp checking
+capture-grasp:
+    uv run python -m orchestrator.cli capture-grasp
+
+# is the gripper holding something right now?
+grasp:
+    uv run python -m orchestrator.cli grasp
+
 # drive the arm to the home pose in skills.toml
 home:
     uv run python -m orchestrator.cli home

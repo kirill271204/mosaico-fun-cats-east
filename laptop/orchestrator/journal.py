@@ -43,6 +43,8 @@ class Rollout:
     source: str = "voice"          # voice | cli | script
     notes: str = ""
     order: str = ""                # the sentence that triggered the plan, if any
+    graded_by: str | None = None   # "auto" (measured) | "human" (someone said so)
+    gripper_pos: float | None = None
 
 
 def append(rollout: Rollout) -> None:
@@ -71,7 +73,7 @@ def read_all() -> list[dict]:
     return list(by_id.values())
 
 
-def mark(run_id: str, outcome: str, notes: str = "") -> dict | None:
+def mark(run_id: str, outcome: str, notes: str = "", graded_by: str = "human") -> dict | None:
     """Tag a finished rollout success/failure. This is what the judge's 'good' or
     'no, wrong one' turns into, and what makes the success rates meaningful."""
     if outcome not in OUTCOMES:
@@ -79,6 +81,7 @@ def mark(run_id: str, outcome: str, notes: str = "") -> dict | None:
     for rec in reversed(read_all()):
         if rec["run_id"] == run_id:
             rec["outcome"] = outcome
+            rec["graded_by"] = graded_by
             rec["notes"] = (rec.get("notes", "") + " " + notes).strip()
             append(Rollout(**rec))
             return rec
@@ -114,6 +117,8 @@ def stats(skill: str | None = None, obj: str | None = None, last_n: int = 10) ->
         "successes": wins,
         "failures": len(graded) - wins,
         "ungraded": len(recent) - len(graded),
+        "graded_by_measurement": sum(1 for r in graded if r.get("graded_by") == "auto"),
+        "graded_by_hand": sum(1 for r in graded if r.get("graded_by") == "human"),
         "success_rate": (wins / len(graded)) if graded else None,
         "mean_duration_s": (
             round(sum(r["duration_s"] for r in recent if r.get("duration_s")) /
@@ -139,7 +144,12 @@ def spoken_stats(s: dict) -> str:
     line = (f"On {attempts} at {what} I succeeded {times(s['successes'])}, "
             f"so about {pct} percent.")
     if s["mean_duration_s"]:
-        line += f" Each attempt takes me around {int(s['mean_duration_s'])} seconds."
+        secs = int(s["mean_duration_s"])
+        line += f" Each attempt takes me around {secs} second{'' if secs == 1 else 's'}."
+    if s.get("graded_by_measurement"):
+        n = s["graded_by_measurement"]
+        line += (f" {n} of those {'was' if n == 1 else 'were'} graded by my own "
+                 "gripper, not by hand.")
     if s["ungraded"]:
         n = s["ungraded"]
         line += f" {n} further run{'' if n == 1 else 's'} went ungraded."

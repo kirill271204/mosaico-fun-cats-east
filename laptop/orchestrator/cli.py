@@ -8,6 +8,8 @@
     uv run python -m orchestrator.cli data
     uv run python -m orchestrator.cli home
     uv run python -m orchestrator.cli capture-home
+    uv run python -m orchestrator.cli capture-grasp
+    uv run python -m orchestrator.cli grasp
 
 Use this to prove the robot half works before the voice half exists. Everything it
 prints under "SPOKEN" is exactly what the voice agent would say.
@@ -17,7 +19,7 @@ from __future__ import annotations
 import json
 import sys
 
-from . import bridge, homing, journal
+from . import bridge, grasp, homing, journal
 from .config import load_registry
 from .executor import SkillRunner
 from .planner import plan
@@ -89,6 +91,39 @@ def main(argv: list[str]) -> int:
         pose = homing.read_pose()
         print("Paste this into laptop/skills.toml, and set enabled = true under [home]:\n")
         print(homing.as_toml(pose))
+        return 0
+
+    if cmd == "capture-grasp":
+        print("Close the gripper on NOTHING (just teleop, squeeze the leader's trigger")
+        print("fully, Ctrl-C), then press Enter here.")
+        input()
+        empty, err = grasp.read_gripper()
+        if empty is None:
+            print(f"could not read the gripper: {err}")
+            return 1
+        print(f"\n  empty: {empty:.1f}")
+        print("\nNow close the gripper on the OBJECT the same way, then press Enter.")
+        input()
+        held, err = grasp.read_gripper()
+        if held is None:
+            print(f"could not read the gripper: {err}")
+            return 1
+        gap = held - empty
+        print(f"  holding: {held:.1f}   gap: {gap:+.1f}")
+        if gap <= 0:
+            print("\nThe held reading is not above the empty one, so the gripper cannot")
+            print("tell these apart on this object. Verify this task by camera instead.")
+            return 1
+        print(f"\nPaste into laptop/skills.toml under [grasp]:\n")
+        print(f"enabled = true\nempty_pos = {round(empty, 1)}\n"
+              f"margin = {max(2.0, round(gap / 2, 1))}")
+        print(f"\n(margin is half the {gap:.1f} gap, so either state is unambiguous.)")
+        return 0
+
+    if cmd == "grasp":
+        r = grasp.check(registry.grasp)
+        print(f"verdict={r.verdict} value={r.value}")
+        print(f"detail: {r.detail}")
         return 0
 
     if cmd == "home":

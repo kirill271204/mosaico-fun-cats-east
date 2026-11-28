@@ -37,6 +37,9 @@ Now the remaining work is adding registry entries, not building anything.
 
 ## Recording demos
 
+- **Measure the gripper references too**: `just capture-grasp`, with the actual toys. If
+  the held reading is not clearly above the empty one, the gripper cannot tell them apart
+  on that object and the command says so — verify that task by camera instead.
 - **Capture the home pose before you record anything**, and start every demo from it:
   `just teleop` to the pose, `just capture-home`, paste into `skills.toml`, `enabled = true`.
   Recording 50 demos from a pose you later change means recording them again.

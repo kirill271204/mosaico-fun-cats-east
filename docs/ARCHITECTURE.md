@@ -62,6 +62,23 @@ That is the "robot explains itself by querying its own Mosaico data" item and mo
 "use of collected data" points, from a file that costs nothing to maintain because the
 executor writes it automatically.
 
+**The gripper grades the robot's own failures.** Grading by hand means your success
+rates are only as good as whoever remembered to say "good". The gripper is a normalised
+0–100 joint, so `get_observation()` reports where the jaws actually are: shut on nothing
+it reaches its closed value, shut on an object it reads higher. After a put-it-in-the-box
+skill, jaws that are still held apart mean the toy never got there, and the run grades
+itself as a failure with no human in the loop. When a judge asks how you know a run
+worked, that is a physical answer rather than "we marked it".
+
+It is trusted in **one direction only**. `lerobot-rollout` disconnects with torque
+disabled, so by the time the serial port is free the gripper is unpowered: an irregular
+figurine usually stays wedged and still reads as held, but a smooth cube can slip out and
+a failed run would read as empty. So "empty" never auto-grades a success — it is only the
+expected end state — and only a failure the gripper can actually see is recorded. Measure
+the reference values with `just capture-grasp`; a human `just mark` always overrides. For
+the cube tower the gripper is the weaker signal and the cubes' colours are the stronger
+one: verify that task by camera, not by jaws.
+
 **Ungraded runs are never counted as successes.** `journal.stats` reports `graded` and
 `ungraded` separately and returns `success_rate: None` when nothing is graded, so the
 robot says "none of those runs were graded" instead of inventing a number. A judge who
@@ -126,6 +143,7 @@ holding. Homing with a grasped object otherwise drags it across the scene.
 | `orchestrator/config.py` | loads the registry and `.env`; `Skill.trained` is the single check for "do we have this policy" |
 | `orchestrator/executor.py` | runs one skill as a bounded `lerobot-rollout` subprocess, in its own process group so it can be killed cleanly |
 | `orchestrator/homing.py` | scripted move to the fixed home pose, so every skill starts from the same state |
+| `orchestrator/grasp.py` | reads the gripper as a grasp sensor, so a rollout can grade its own failures |
 | `orchestrator/journal.py` | append-only rollout log, grading, success rates, the spoken sentence |
 | `orchestrator/bridge.py` | Mosaico queries via ssh to the cloud machine |
 | `orchestrator/planner.py` | sentence → skill sequence, fallback only |
@@ -142,9 +160,10 @@ holding. Homing with a grasped object otherwise drags it across the scene.
    Homing recovers from this before the next skill, so it is no longer a chaining problem,
    but check `uv run lerobot-rollout --help` for a native episode or step limit anyway — a
    policy that ends on its own is better than one cut off.
-3. **Grading is manual.** Someone has to say "good" or "that was wrong", by voice or
-   `just mark success`. Ungraded runs are honestly reported as ungraded, but a demo where
-   nothing is graded has no success rate to show. Make grading part of the script.
+3. **Grading is only half automatic.** The gripper catches "it never let go", which is the
+   common failure. It cannot see a toy dropped next to the box rather than in it, so
+   someone still confirms successes by voice or `just mark success`. The journal records
+   `graded_by` as `auto` or `human` so the two are never confused.
 4. **`VOICE_TOKEN` empty means anyone on the network can move the arm.** Fine on a private
    network, not on conference wifi with a tunnel open.
 5. **Homing adds a serial connect/disconnect per skill.** It uses no cameras, so it is much

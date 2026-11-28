@@ -36,6 +36,22 @@ fps = 30.0
 # wrist_flex = 0.0
 # wrist_roll = 0.0
 
+# ---------------------------------------------------------------- grasp sensing
+# The gripper doubles as a grasp sensor: commanded shut on nothing it reaches its
+# closed value, shut on an object the jaws are held apart and it reads higher. That
+# lets a rollout grade itself instead of waiting for someone to remember to say
+# "good" -- see orchestrator/grasp.py, including why it is only trusted in one
+# direction. Measure the reference on YOUR arm with YOUR objects:
+#
+#   just capture-grasp      -- follow the prompts, then paste empty_pos below
+#
+# Only a failure the gripper can actually see is graded automatically; a human
+# `just mark` always overrides it.
+[grasp]
+enabled = false   # flip to true once empty_pos is measured
+# empty_pos = 2.0 # <- gripper position when shut on nothing (from just capture-grasp)
+margin = 4.0      # how far past empty_pos counts as holding something
+
 # ---------------------------------------------------------------- task 1: toy packing
 [[skill]]
 name = "pick_and_box"
@@ -73,6 +89,8 @@ task = "Place the cube on top of the stack"
 timeout_s = 30
 speaks = "Placing a cube on the stack."
 
+# `ends_holding = true` for a skill that should finish WITH the object in the gripper;
+# the default (false) means the skill puts the object down somewhere.
 [[skill]]
 name = "push_stack"
 dataset = "push_stack"

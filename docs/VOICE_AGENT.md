@@ -40,6 +40,10 @@ curl -s -X POST localhost:8787/tool/list_skills -d '{}' | python3 -m json.tool
 > then `retry`. If they say it went well, call `mark` with "success". Grading matters: it is
 > what your success rates are built from.
 >
+> Some runs grade themselves: if a skill reports that it is still holding the object, it
+> failed, and you should say so without waiting to be told. Do not claim a run succeeded
+> because nothing reported a failure — say what you measured and let the person confirm.
+>
 > If they ask how confident you are, or how your recent attempts went, call
 > `self_assessment`. If they ask about your training data, call `data_report`. Report those
 > numbers exactly as given — never estimate a success rate yourself, and if the tool says
@@ -63,6 +67,7 @@ All are `POST` to `<tunnel-url>/tool/<name>` with a JSON body. Every response ha
 | `mark` | `{"outcome": "success"}` or `{"outcome": "failure", "notes": "dropped it"}` | grade the last run. Accepts good/yes/ok/correct and bad/no/wrong |
 | `retry` | `{}` | run the last skill again |
 | `stop` | `{}` | kill the running skill |
+| `grasp_check` | `{}` | whether the gripper is holding something, measured not guessed |
 | `go_home` | `{}` | scripted move back to the fixed start pose. Runs automatically before each skill when `[home].enabled` is set; expose it so the judge can also ask for it |
 | `self_assessment` | `{"skill": "pick_and_box", "last_n": 10}` — all optional | spoken success rate from the rollout journal |
 | `data_report` | `{}` | episode counts in Mosaico, ours and every team's (~2 s, goes via ssh) |

@@ -17,7 +17,7 @@ import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import bridge, homing, journal
+from . import bridge, grasp, homing, journal
 from .config import load_registry, setting
 from .executor import SkillRunner
 from .planner import plan
@@ -114,7 +114,7 @@ def t_mark(body: dict) -> dict:
     run_id = body.get("run_id") or (_history[-1]["run_id"] if _history else None)
     if not run_id:
         return {"ok": False, "spoken": "I have no run to grade yet."}
-    rec = journal.mark(run_id, outcome, str(body.get("notes", "")))
+    rec = journal.mark(run_id, outcome, str(body.get("notes", "")), graded_by="human")
     if rec is None:
         return {"ok": False, "spoken": "I could not find that run in my log."}
     return {"ok": True, "run_id": run_id, "outcome": outcome,
@@ -157,6 +157,20 @@ def t_data_report(_: dict) -> dict:
     return {"report": report, "spoken": bridge.spoken_report(report)}
 
 
+def t_grasp_check(_: dict) -> dict:
+    """'Are you holding anything?' -- a measurement, not a guess."""
+    if RUNNER.busy:
+        return {"ok": False, "spoken": "I am still moving; ask me again in a moment."}
+    r = grasp.check(REGISTRY.grasp)
+    spoken = {
+        grasp.HOLDING: "Yes, there is something in my gripper.",
+        grasp.EMPTY: "No, my gripper is empty.",
+        grasp.INCONCLUSIVE: "I cannot tell from my gripper right now.",
+    }[r.verdict]
+    return {"ok": r.verdict != grasp.INCONCLUSIVE, "verdict": r.verdict,
+            "gripper_pos": r.value, "detail": r.detail, "spoken": spoken}
+
+
 def t_go_home(_: dict) -> dict:
     """'Go back to your start position.' Also the recovery move when a skill has
     left the arm somewhere awkward and the next one would start out of
@@ -174,6 +188,7 @@ def t_go_home(_: dict) -> dict:
 TOOLS = {
     "list_skills": t_list_skills,
     "go_home": t_go_home,
+    "grasp_check": t_grasp_check,
     "run_skill": t_run_skill,
     "plan_and_run": t_plan_and_run,
     "status": t_status,

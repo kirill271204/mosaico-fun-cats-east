@@ -46,6 +46,9 @@ curl -s -X POST localhost:8787/tool/list_skills -d '{}' | python3 -m json.tool
 > runs were ungraded, say so.
 >
 > If the person says stop, call `stop` immediately and say nothing else first.
+>
+> If a skill reports that it could not reach its home position, do not start another skill.
+> Say so and ask the person to check whether anything is blocking the arm.
 
 ## 3. The tools
 
@@ -60,6 +63,7 @@ All are `POST` to `<tunnel-url>/tool/<name>` with a JSON body. Every response ha
 | `mark` | `{"outcome": "success"}` or `{"outcome": "failure", "notes": "dropped it"}` | grade the last run. Accepts good/yes/ok/correct and bad/no/wrong |
 | `retry` | `{}` | run the last skill again |
 | `stop` | `{}` | kill the running skill |
+| `go_home` | `{}` | scripted move back to the fixed start pose. Runs automatically before each skill when `[home].enabled` is set; expose it so the judge can also ask for it |
 | `self_assessment` | `{"skill": "pick_and_box", "last_n": 10}` — all optional | spoken success rate from the rollout journal |
 | `data_report` | `{}` | episode counts in Mosaico, ours and every team's (~2 s, goes via ssh) |
 | `plan_and_run` | `{"order": "pack the reindeer and Santa"}` | keyword planner. **Do not give this to the agent** — chaining `run_skill` generalises far better. It exists for typed testing |

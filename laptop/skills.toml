@@ -10,6 +10,32 @@
 # `dataset` is the demo dataset name: data/<dataset> on the laptop,
 # outputs/<dataset> on the cloud machine, <TEAM>_<dataset>_episode_* in Mosaico.
 
+# ---------------------------------------------------------------- home pose
+# The fixed pose every skill starts from. A scripted move here means skill N+1 does
+# not depend on how tidily skill N finished, which is the main reason chained skills
+# fail. Capture it from the real arm:
+#
+#   1. just teleop          -- move the follower to the pose you want, then Ctrl-C
+#   2. just capture-home    -- prints the [home.pose] block below; paste it in
+#
+# Leave `gripper` out of the pose to home the arm without disturbing whatever it is
+# holding: homing with a grasped object otherwise drags it across the scene.
+#
+# Per skill, `home_first = true|false` overrides `enabled` below.
+[home]
+enabled = false          # flip to true once a real pose is captured
+tolerance_deg = 2.0      # the five body joints, in degrees
+gripper_tolerance = 4.0  # the gripper, normalised 0-100
+timeout_s = 10.0
+fps = 30.0
+
+# [home.pose]            # <- replace with the output of `just capture-home`
+# shoulder_pan = 0.0
+# shoulder_lift = 0.0
+# elbow_flex = 0.0
+# wrist_flex = 0.0
+# wrist_roll = 0.0
+
 # ---------------------------------------------------------------- task 1: toy packing
 [[skill]]
 name = "pick_and_box"

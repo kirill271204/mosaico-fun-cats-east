@@ -48,6 +48,13 @@ that long on a tool call goes silent and the conversation dies. `run_skill` star
 motion, returns a sentence to say, and the agent polls `status`. Every response carries a
 `spoken` field written to be read out verbatim.
 
+**Every skill starts from the same pose, by construction.** Chained skills fail when
+skill N+1 starts somewhere skill N's demos never covered. Rather than trust each policy
+to park tidily, `homing.py` drives the arm to a fixed pose with a scripted joint move
+before each skill. If it cannot get there, the skill is **refused** rather than started
+from an unknown pose — a policy launched from out-of-distribution state is how the arm
+ends up swinging somewhere nobody expected.
+
 **The robot grades itself, and says so.** Every rollout is appended to
 `laptop/outputs/journal/rollouts.jsonl` with its outcome. `self_assessment` turns the last
 N graded runs of a skill into one spoken sentence, and `data_report` queries Mosaico live.
@@ -81,6 +88,36 @@ Because the round trip is a second or two, the split is: **journal for anything 
 (success rates, last run, retry) and **Mosaico for the shared picture** (how many episodes
 exist, ours versus everyone's).
 
+## The home pose
+
+```bash
+just teleop         # move the follower by hand to the pose you want, Ctrl-C
+just capture-home   # prints a [home.pose] block
+# paste it into laptop/skills.toml and set enabled = true under [home]
+just home           # check the arm goes there from wherever it is
+```
+
+Mechanics that matter, all verified against lerobot 0.7's `SOFollower`:
+
+- `max_relative_target` (10° by default in `.env`) clamps **every** `send_action`, so one
+  command does not reach a distant target. Homing is a loop that steps toward the pose
+  until the measured position is inside tolerance — not a single command.
+- It connects with **no cameras**: faster, and it does not fight the rollout process for
+  the camera device.
+- It connects with `calibrate=False` deliberately. With `calibrate=True`, an arm whose
+  calibration does not match calls `input()`, which would hang a voice-server thread
+  forever with nothing printed.
+- It disconnects with `disable_torque_on_disconnect=False`, so the motors keep holding the
+  pose instead of letting the arm sag in the gap before the policy takes over.
+
+**Tolerance is per joint, and loose on purpose**: 2° on the five body joints, 4 units on
+the gripper (which is normalised 0–100, not degrees). Tightening these does not make
+chaining more reliable — it just makes homing time out. What makes chaining reliable is
+recording demos from a *spread* of start poses wide enough to contain this tolerance.
+
+**Leave `gripper` out of `[home.pose]`** to home the arm without disturbing whatever it is
+holding. Homing with a grasped object otherwise drags it across the scene.
+
 ## Files
 
 | File | What it owns |
@@ -88,6 +125,7 @@ exist, ours versus everyone's).
 | `laptop/skills.toml` | the sub-skill registry: policy path, task string, timeout, what to say. Edit this, not the code, when a policy lands |
 | `orchestrator/config.py` | loads the registry and `.env`; `Skill.trained` is the single check for "do we have this policy" |
 | `orchestrator/executor.py` | runs one skill as a bounded `lerobot-rollout` subprocess, in its own process group so it can be killed cleanly |
+| `orchestrator/homing.py` | scripted move to the fixed home pose, so every skill starts from the same state |
 | `orchestrator/journal.py` | append-only rollout log, grading, success rates, the spoken sentence |
 | `orchestrator/bridge.py` | Mosaico queries via ssh to the cloud machine |
 | `orchestrator/planner.py` | sentence → skill sequence, fallback only |
@@ -101,10 +139,15 @@ exist, ours versus everyone's).
    demo drags between skills and you want a warm process that loads every policy and opens
    the cameras once. The subprocess path stays as the fallback.
 2. **A skill stopped on its timeout stops mid-motion** and leaves the arm wherever it was.
-   Check `uv run lerobot-rollout --help` for a native episode or step limit and prefer it
-   over the wall-clock stop in `executor._stop()`.
+   Homing recovers from this before the next skill, so it is no longer a chaining problem,
+   but check `uv run lerobot-rollout --help` for a native episode or step limit anyway — a
+   policy that ends on its own is better than one cut off.
 3. **Grading is manual.** Someone has to say "good" or "that was wrong", by voice or
    `just mark success`. Ungraded runs are honestly reported as ungraded, but a demo where
    nothing is graded has no success rate to show. Make grading part of the script.
 4. **`VOICE_TOKEN` empty means anyone on the network can move the arm.** Fine on a private
    network, not on conference wifi with a tunnel open.
+5. **Homing adds a serial connect/disconnect per skill.** It uses no cameras, so it is much
+   cheaper than the rollout's own startup, but it does briefly own the motor bus. It cannot
+   overlap a rollout — the runner's lock guarantees that — so if the bus ever looks busy,
+   suspect a `lerobot-rollout` that was killed without releasing it.

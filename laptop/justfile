@@ -99,6 +99,14 @@ voice-server:
 skills:
     uv run python -m orchestrator.cli skills
 
+# read the arm's current pose and print it as a [home.pose] block for skills.toml
+capture-home:
+    uv run python -m orchestrator.cli capture-home
+
+# drive the arm to the home pose in skills.toml
+home:
+    uv run python -m orchestrator.cli home
+
 # run one sub-skill on the arm: just skill pick_and_box reindeer
 skill name object="":
     uv run python -m orchestrator.cli run {{ name }} {{ object }}

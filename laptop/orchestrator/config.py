@@ -11,6 +11,17 @@ SKILLS_FILE = LAPTOP_DIR / "skills.toml"
 
 
 @dataclass(frozen=True)
+class HomeConfig:
+    """The fixed pose every skill starts from. Captured with `just capture-home`."""
+    pose: dict[str, float] = field(default_factory=dict)
+    enabled: bool = False
+    tolerance_deg: float = 2.0      # the five body joints, in degrees
+    gripper_tolerance: float = 4.0  # the gripper, normalised 0-100
+    timeout_s: float = 10.0
+    fps: float = 30.0
+
+
+@dataclass(frozen=True)
 class Skill:
     name: str
     policy: str
@@ -19,6 +30,8 @@ class Skill:
     dataset: str | None = None
     timeout_s: float = 30.0
     speaks: str = ""
+    # None means "follow [home].enabled"; set per skill to force or skip homing.
+    home_first: bool | None = None
 
     @property
     def key(self) -> str:
@@ -40,6 +53,13 @@ class Skill:
 @dataclass
 class Registry:
     skills: list[Skill] = field(default_factory=list)
+    home: HomeConfig = field(default_factory=HomeConfig)
+
+    def homes_before(self, skill: Skill) -> bool:
+        """Whether to run the scripted home move before this skill."""
+        if not self.home.pose:
+            return False
+        return self.home.enabled if skill.home_first is None else skill.home_first
 
     def find(self, name: str, obj: str | None = None) -> Skill | None:
         name, obj = name.strip().lower(), (obj or "").strip().lower() or None
@@ -76,9 +96,21 @@ def load_registry(path: Path | None = None) -> Registry:
                 dataset=entry.get("dataset"),
                 timeout_s=float(entry.get("timeout_s", 30.0)),
                 speaks=str(entry.get("speaks", "")),
+                home_first=entry.get("home_first"),
             )
         )
-    return Registry(skills)
+
+    home_raw = raw.get("home", {})
+    pose = {str(j): float(v) for j, v in (home_raw.get("pose") or {}).items()}
+    home = HomeConfig(
+        pose=pose,
+        enabled=bool(home_raw.get("enabled", bool(pose))),
+        tolerance_deg=float(home_raw.get("tolerance_deg", 2.0)),
+        gripper_tolerance=float(home_raw.get("gripper_tolerance", 4.0)),
+        timeout_s=float(home_raw.get("timeout_s", 10.0)),
+        fps=float(home_raw.get("fps", 30.0)),
+    )
+    return Registry(skills, home)
 
 
 # ---------------------------------------------------------------------- settings

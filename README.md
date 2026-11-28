@@ -217,6 +217,7 @@ policy. Drive the whole thing without a microphone while you develop:
 
 ```bash
 cd laptop
+just capture-home                                 # record the pose every skill starts from
 just skills                                       # what is registered, what is trained
 just skill pick_and_box reindeer                  # run one sub-skill on the arm
 just order "pack the reindeer and Santa"          # plan and run, typed

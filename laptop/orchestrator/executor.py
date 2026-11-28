@@ -23,8 +23,8 @@ import threading
 import time
 from dataclasses import dataclass
 
-from . import journal
-from .config import LAPTOP_DIR, Skill, setting
+from . import homing, journal
+from .config import LAPTOP_DIR, Registry, Skill, load_registry, setting
 
 
 @dataclass
@@ -33,7 +33,7 @@ class Result:
     skill: str
     object: str | None
     duration_s: float
-    stopped_by: str          # finished | timeout | aborted | error
+    stopped_by: str          # finished | timeout | aborted | error | not_homed
     returncode: int | None
     spoken: str
     detail: str = ""
@@ -77,7 +77,8 @@ def build_command(skill: Skill, cameras: str) -> list[str]:
 class SkillRunner:
     """Serialises skill execution: one arm, so one skill at a time."""
 
-    def __init__(self) -> None:
+    def __init__(self, registry: Registry | None = None) -> None:
+        self.registry = registry or load_registry()
         self._lock = threading.Lock()
         self._proc: subprocess.Popen | None = None
         self._current: Skill | None = None
@@ -120,6 +121,19 @@ class SkillRunner:
             except RuntimeError as exc:
                 return self._fail(skill, "error",
                                   "I cannot see: one of my cameras is not connected.", str(exc))
+
+            # Scripted move to a fixed pose, so this skill starts from the state
+            # its demos were recorded from instead of wherever the last one stopped.
+            if self.registry.homes_before(skill):
+                home = homing.go_home(self.registry.home)
+                print(f"[executor] home: reached={home.reached} steps={home.steps} "
+                      f"{home.duration_s}s worst={home.worst_joint} {home.worst_error}"
+                      + (f" -- {home.detail}" if home.detail else ""), flush=True)
+                if not home.reached:
+                    # Starting a policy from an unknown pose is how you get the arm
+                    # swinging somewhere nobody expects: refuse instead.
+                    return self._fail(skill, "not_homed", home.spoken,
+                                      f"homing failed: {home.detail}")
 
             rec = journal.Rollout(
                 skill=skill.name, object=skill.object, policy=skill.policy,

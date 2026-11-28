@@ -18,7 +18,8 @@ often that works.
 3. Record **one** sub-skill: `just record box_reindeer "Pick up the reindeer and put it in the box" 50`.
 4. `just upload box_reindeer`, then on the cloud machine `just push box_reindeer` and
    `just train-skill box_reindeer`.
-5. `just pull outputs/train/box_reindeer_act`, then `just skill pick_and_box reindeer`.
+5. `just pull outputs/train/box_reindeer_act`, then `just home` and
+   `just skill pick_and_box reindeer`.
    **Time this call** — see limit 1 in [ARCHITECTURE.md](ARCHITECTURE.md).
 6. `just voice-server`, tunnel, wire the agent per [VOICE_AGENT.md](VOICE_AGENT.md).
 7. Confirm `just data-report` actually answers. It is the part most likely to be broken at
@@ -36,6 +37,13 @@ Now the remaining work is adding registry entries, not building anything.
 
 ## Recording demos
 
+- **Capture the home pose before you record anything**, and start every demo from it:
+  `just teleop` to the pose, `just capture-home`, paste into `skills.toml`, `enabled = true`.
+  Recording 50 demos from a pose you later change means recording them again.
+- **Return to roughly that pose**, not exactly. ±5–10° per joint is fine and is in fact
+  better: the spread is what makes the policy tolerant of homing landing 2° off. Gripper
+  state (open vs closed) is the exception — be strict there, it is the most common
+  chaining failure.
 - **40–60 clean demos per sub-skill**, all performed the same way. Don't pause or hesitate
   while recording: the policy learns the hesitation faithfully.
 - **Spread object positions over the whole workspace.** The judges arrange the scene

@@ -17,13 +17,13 @@ import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import bridge, journal
+from . import bridge, homing, journal
 from .config import load_registry, setting
 from .executor import SkillRunner
 from .planner import plan
 
 REGISTRY = load_registry()
-RUNNER = SkillRunner()
+RUNNER = SkillRunner(REGISTRY)
 _queue_lock = threading.Lock()
 _pending: list[str] = []      # keys of the skills still to run in the current plan
 _history: list[dict] = []     # finished runs in this session, newest last
@@ -157,8 +157,23 @@ def t_data_report(_: dict) -> dict:
     return {"report": report, "spoken": bridge.spoken_report(report)}
 
 
+def t_go_home(_: dict) -> dict:
+    """'Go back to your start position.' Also the recovery move when a skill has
+    left the arm somewhere awkward and the next one would start out of
+    distribution."""
+    if not REGISTRY.home.pose:
+        return {"ok": False, "spoken": "I do not have a home position configured."}
+    if RUNNER.busy:
+        return {"ok": False, "spoken": "I am still moving. Tell me to stop first."}
+    r = homing.go_home(REGISTRY.home)
+    return {"ok": r.reached, "steps": r.steps, "duration_s": r.duration_s,
+            "worst_joint": r.worst_joint, "worst_error": r.worst_error,
+            "detail": r.detail, "spoken": r.spoken}
+
+
 TOOLS = {
     "list_skills": t_list_skills,
+    "go_home": t_go_home,
     "run_skill": t_run_skill,
     "plan_and_run": t_plan_and_run,
     "status": t_status,

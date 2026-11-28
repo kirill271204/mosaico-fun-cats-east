@@ -6,6 +6,8 @@
     uv run python -m orchestrator.cli mark success
     uv run python -m orchestrator.cli stats pick_and_box
     uv run python -m orchestrator.cli data
+    uv run python -m orchestrator.cli home
+    uv run python -m orchestrator.cli capture-home
 
 Use this to prove the robot half works before the voice half exists. Everything it
 prints under "SPOKEN" is exactly what the voice agent would say.
@@ -15,7 +17,7 @@ from __future__ import annotations
 import json
 import sys
 
-from . import bridge, journal
+from . import bridge, homing, journal
 from .config import load_registry
 from .executor import SkillRunner
 from .planner import plan
@@ -82,6 +84,24 @@ def main(argv: list[str]) -> int:
         print(json.dumps(s, indent=2))
         print(f"SPOKEN: {journal.spoken_stats(s)}")
         return 0
+
+    if cmd == "capture-home":
+        pose = homing.read_pose()
+        print("Paste this into laptop/skills.toml, and set enabled = true under [home]:\n")
+        print(homing.as_toml(pose))
+        return 0
+
+    if cmd == "home":
+        if not registry.home.pose:
+            print("No [home.pose] in skills.toml. Capture one with: just capture-home")
+            return 2
+        r = homing.go_home(registry.home)
+        print(f"reached={r.reached} steps={r.steps} in {r.duration_s}s  "
+              f"worst={r.worst_joint} off by {r.worst_error}")
+        if r.detail:
+            print(f"detail: {r.detail}")
+        print(f"SPOKEN: {r.spoken}")
+        return 0 if r.reached else 1
 
     if cmd == "data":
         datasets = sorted({s.dataset for s in registry.skills if s.dataset})

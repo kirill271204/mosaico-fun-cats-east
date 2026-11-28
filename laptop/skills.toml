@@ -89,10 +89,17 @@ blue = [[95, 100, 60, 130, 255, 255]]
 # Demos run ~12-14 s (frames/episodes at 30 fps), so timeout_s = 30 is about 2x the
 # demo length: enough for a slow run, short enough that a wedged policy does not
 # stall the conversation.
+#
+# `object` is a short key that names a policy. `aliases` is what a person might say
+# out loud instead, because a judge says "the polar bear", not "bear", and the agent
+# passes along roughly what it heard. Matching widens key -> alias -> key-as-a-word
+# -> alias-as-a-word, so "put that Christmas tree in the box" resolves to `tree`.
+# Mishearings belong here too: speech-to-text turns "tree" into "three" constantly.
 
 [[skill]]
 name = "pick_and_box"
 object = "bear"
+aliases = ["polar bear", "white bear", "teddy", "teddy bear", "bear figurine"]
 dataset = "pick_bear_mix12"
 policy = "outputs/pulled/pick_bear_mix12_act"
 task = "Pick up the bear and place it in the box"
@@ -102,6 +109,7 @@ speaks = "Picking up the bear and putting it in the box."
 [[skill]]
 name = "pick_and_box"
 object = "snowman"
+aliases = ["snow man", "frosty"]
 dataset = "pick_snowman_final"
 policy = "outputs/pulled/pick_snowman_final_act"
 task = "Put the snowman in the box"
@@ -111,6 +119,8 @@ speaks = "Picking up the snowman and putting it in the box."
 [[skill]]
 name = "pick_and_box"
 object = "tree"
+aliases = ["christmas tree", "xmas tree", "fir tree", "pine tree",
+           "christmas three", "chirstmas three", "christmas tre"]
 dataset = "pick_tree_mix13"
 policy = "outputs/pulled/pick_tree_mix13_act"
 task = "Put the tree in the box"

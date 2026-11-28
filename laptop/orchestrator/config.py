@@ -10,6 +10,27 @@ LAPTOP_DIR = Path(__file__).resolve().parent.parent
 SKILLS_FILE = LAPTOP_DIR / "skills.toml"
 
 
+_ARTICLES = ("the ", "a ", "an ", "my ")
+
+
+def _norm(text: str) -> str:
+    """Lowercase, strip punctuation and a leading article: "The Polar Bear!" -> "polar bear"."""
+    out = "".join(c if c.isalnum() or c.isspace() else " " for c in str(text).lower())
+    out = " ".join(out.split())
+    for article in _ARTICLES:
+        if out.startswith(article):
+            out = out[len(article):]
+            break
+    return out
+
+
+def _has_word(haystack: str, needle: str) -> bool:
+    """Is `needle` present in `haystack` as whole words? Word-level, not substring,
+    so "treehouse" does not count as "tree" and "bearing" does not count as "bear"."""
+    hay, need = haystack.split(), needle.split()
+    return any(hay[i:i + len(need)] == need for i in range(len(hay) - len(need) + 1))
+
+
 @dataclass(frozen=True)
 class HomeConfig:
     """The fixed pose every skill starts from. Captured with `just capture-home`."""
@@ -71,6 +92,9 @@ class Skill:
     # True for a skill that should finish with the object still in the gripper.
     # Default False: put-it-somewhere skills end empty-handed.
     ends_holding: bool = False
+    # Other things a person might call this object out loud. The registry key stays
+    # short ("bear") because it names a policy; speech does not have to match it.
+    aliases: tuple[str, ...] = ()
 
     @property
     def key(self) -> str:
@@ -113,13 +137,40 @@ class Registry:
         return self.home.enabled if skill.home_first is None else skill.home_first
 
     def find(self, name: str, obj: str | None = None) -> Skill | None:
-        name, obj = name.strip().lower(), (obj or "").strip().lower() or None
-        # exact (name, object) first, then a name-only skill that takes no object
-        for want_obj in (obj, None):
-            for s in self.skills:
-                if s.name == name and (s.object or None) == want_obj:
-                    return s
-        return None
+        """Resolve a (skill, object) pair, tolerating how people actually speak.
+
+        The object in the registry is a short key that names a policy -- "bear",
+        "tree". Out loud a judge says "the polar bear" or "the Christmas tree", and
+        the agent passes along roughly what it heard. Rejecting that would be the
+        robot insisting on its own internal vocabulary, so match in four widening
+        steps and stop at the first hit:
+
+          1. the key exactly               "bear"
+          2. a declared alias              "polar bear"      (aliases in skills.toml)
+          3. the key as a word inside it   "the big bear"
+          4. an alias as a word inside it  "that polar bear there"
+
+        Widening is ordered so an exact key always beats somebody else's alias.
+        """
+        # Skill names keep their underscores -- they are identifiers, not speech --
+        # but accept "pick and box" too, since that is how the agent hears it said.
+        name = _norm(name).replace(" ", "_")
+        want = _norm(obj or "") or None
+        candidates = [s for s in self.skills if s.name == name]
+        if not candidates:
+            return None
+
+        if want is not None:
+            for match in (
+                lambda s: s.object == want,
+                lambda s: want in s.aliases,
+                lambda s: bool(s.object) and _has_word(want, s.object),
+                lambda s: any(_has_word(want, a) for a in s.aliases),
+            ):
+                if hit := next((s for s in candidates if match(s)), None):
+                    return hit
+        # No object asked for, or none matched: fall back to a skill that takes none.
+        return next((s for s in candidates if not s.object), None)
 
     def objects_for(self, name: str) -> list[str]:
         return [s.object for s in self.skills if s.name == name and s.object]
@@ -128,7 +179,8 @@ class Registry:
         return next((s for s in self.skills if s.key == key), None)
 
     def has_name(self, name: str) -> bool:
-        return any(s.name == name.strip().lower() for s in self.skills)
+        key = _norm(name).replace(" ", "_")
+        return any(s.name == key for s in self.skills)
 
     def names(self) -> list[str]:
         return list(dict.fromkeys(s.name for s in self.skills))
@@ -155,6 +207,7 @@ def load_registry(path: Path | None = None) -> Registry:
                 speaks=str(entry.get("speaks", "")),
                 home_first=entry.get("home_first"),
                 ends_holding=bool(entry.get("ends_holding", False)),
+                aliases=tuple(_norm(a) for a in (entry.get("aliases") or []) if _norm(a)),
             )
         )
 

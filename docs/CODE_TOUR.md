@@ -318,7 +318,7 @@ lights. Turn each one on when you have measured it.
 
 | file | job | the one thing to know |
 |---|---|---|
-| `config.py` | parse `skills.toml` + `.env` into frozen dataclasses | `Skill.trained` is just "does the policy folder exist" |
+| `config.py` | parse `skills.toml` + `.env` into frozen dataclasses | `Skill.trained` is just "does the policy folder exist"; `Registry.find()` widens key → alias → word match so spoken phrasing resolves |
 | `server.py` | 12 HTTP endpoints, auth, arg parsing | every handler returns `spoken`; nothing blocks |
 | `executor.py` | run one rollout, bounded in time | `build_command()` is the only place rollout flags live |
 | `homing.py` | scripted joint move to `[home.pose]` | `connect(calibrate=False)` is mandatory — `calibrate=True` calls `input()` and hangs the thread forever |
@@ -401,12 +401,21 @@ Add a `[[skill]]` block to `skills.toml`, restart the server. That is all —
 [[skill]]
 name = "pick_and_box"
 object = "penguin"
+aliases = ["pengwin", "the bird"]      # what a person says; `object` names the policy
 dataset = "pick_penguin"
 policy = "outputs/pulled/pick_penguin_act"
 task = "Pick up the penguin and place it in the box"
 timeout_s = 30
 speaks = "Picking up the penguin and putting it in the box."
 ```
+
+`aliases` matters more than it looks. The agent passes along roughly what it heard, so
+a judge saying "put the polar bear in the box" sends `object="polar bear"` — which an
+exact-match registry rejects, and the robot then insists on its own vocabulary in front
+of the person judging it. `Registry.find()` widens in four steps (key, declared alias,
+key as a whole word inside the phrase, alias as a whole word) and matching is
+word-level, so `treehouse` never counts as `tree`. Speech-to-text mishearings belong in
+`aliases` too: "tree" comes back as "three" constantly.
 
 ### Add a tool
 

@@ -143,7 +143,7 @@ Configure each as `GET`; `Body` below is the argument set, passed as query param
 | Tool | Arguments | Use |
 |---|---|---|
 | `list_skills` | `{}` | what the robot can do right now, and which policies are trained |
-| `run_skill` | `{"skill": "pick_and_box", "object": "bear"}` | start one sub-skill. `object` omitted for `stack_cube` / `push_stack` |
+| `run_skill` | `{"skill": "pick_and_box", "object": "bear"}` — natural phrasing works too: "the polar bear", "christmas tree" | start one sub-skill. `object` omitted for `stack_cube` / `push_stack` |
 | `status` | `{}` | `busy`, what is running, what is left in the plan, how the last one went |
 | `mark` | `{"outcome": "success"}` or `{"outcome": "failure", "notes": "dropped it"}` | grade the last run. Accepts good/yes/ok/correct and bad/no/wrong |
 | `retry` | `{}` | run the last skill again |
@@ -193,7 +193,7 @@ elevenlabs agents push --agent "<agent-name>"
   "type": "object",
   "properties": {
     "skill":  {"type": "string", "description": "Skill name from list_skills, e.g. pick_and_box, stack_cube, push_stack, place_on_rack"},
-    "object": {"type": "string", "description": "Which figurine to pack: bear, snowman, or tree. Omit for stack_cube and push_stack."}
+    "object": {"type": "string", "description": "Which figurine to pack: the polar bear, the snowman, or the Christmas tree. Omit for stack_cube and push_stack."}
   },
   "required": ["skill"]
 }

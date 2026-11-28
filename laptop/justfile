@@ -63,8 +63,13 @@ viz name episode="0":
     uv run lerobot-dataset-viz --repo-id local/{{ name }} --root "data/{{ name }}" --episode-index {{ episode }}
 
 # copy data/<name> to the cloud machine
+# venue wifi drops long transfers: keep partial files and retry, so a drop resumes instead of restarting
 upload name: (_check-parquet "data/" + name)
-    rsync -az --progress "data/{{ name }}" "{{ cloud }}:{{ cloud_dir }}/data/"
+    for i in 1 2 3 4 5; do \
+        rsync -az --partial --timeout=60 --progress --exclude .DS_Store "data/{{ name }}" "{{ cloud }}:{{ cloud_dir }}/data/" \
+            && exit 0; \
+        echo "upload interrupted (attempt $i of 5), resuming..."; sleep 5; \
+    done; echo "upload FAILED after 5 attempts" >&2; exit 1
 
 # copy a folder from the cloud machine into outputs/pulled/: just pull outputs/train/pick_act
 pull path:

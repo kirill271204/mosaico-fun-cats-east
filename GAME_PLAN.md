@@ -38,10 +38,10 @@ What we deliberately **don't** do:
 |---|---|---|
 | Task 1, toy packing | 10 | 3 ACT policies (tree, bear, snowman), chained by voice, with a camera check and retry |
 | Task 2, shape rack | 15 | Low priority: about 20 demos, one ACT, try if time is left |
-| Task 3, cube tower | 20 | 3 ACT policies (2-stack, 3-stack, push) with a check and retry per stage. Stacking alone is worth 9 |
+| Task 3, cube tower | 20 | Order chosen by voice: "X on Y" → "last cube" → push, with a check and retry per stage. Stacking alone is worth 9 |
 | **ElevenLabs voice** | **20** | Voice *chooses* what the robot does (8). Voice drives actions and answers from Mosaico data (7). Low latency, interruptions, any language (5) |
 | **AI and technical approach** | **20** | Learned policies, a camera model that checks the result, retries (8). Mosaico used to select training episodes, evaluate and explain (7). Different positions, lighting and languages (5) |
-| **Innovation and creativity** | **15** | Elf persona, Santa calling in, multilingual live show, screen for the judges |
+| **Innovation and creativity** | **15** | Elf persona, natural multilingual live show, cube order chosen live, screen for the judges |
 | Data bonus | +5 | Lots of valid, varied episodes pushed to Mosaico, including autonomous trials |
 
 Judges' rules to remember:
@@ -62,28 +62,42 @@ Judges' rules to remember:
 | Computers | The 2 Macs run the arms, recording and the voice app. The Windows laptop works over ssh on the cloud machine and develops the voice code against a fake robot |
 | Task order | **T1 → T3 → T2** |
 | T1 approach | **One ACT per figurine**. "Pack everything" runs the three in a row |
-| T3 approach | **3 policies: 2-cube stack → 3-cube stack → push**, colour order fixed (green, purple, orange) |
+| T3 approach | **Cube order chosen by voice each time** (the judge said "adaptable" scores better): "X on Y" (one ACT per colour pair) → "last cube on the tower" (one ACT, works for any colour) → push. See below |
 | Running skills | Today: one `lerobot-rollout --duration=N` process per skill, and the elf talks while the model loads. Tomorrow, only if the wait is ugly: our own runner that keeps all policies loaded |
 | Voice | ElevenLabs Agent + Python **client tools** on the Mac. All languages on, language detection on |
 | Memory | Small service on the cloud machine queries Mosaico and is reached from the Mac through an ssh tunnel |
-| Self-check | Camera model looks at one frame from the front camera: "what's on the table?" and "is it in the box?", then retry |
+| Self-check | **Gemini** (free key from Google AI Studio) looks at one frame from the front camera: "what's on the table?" and "is it in the box?", then retry |
 | Autonomous trials | Recorded too (`--strategy.type=episodic`), pushed to Mosaico, labelled success or fail |
 | Other teams' data | Only after a visual check of the camera layout, and kept only if a measured comparison shows it helps |
 | SmolVLA | A side bet: trained overnight on the same data while the GPU would otherwise be idle |
 | Freeze times (Sun) | Last data at 09:00, last models at 12:00, code frozen at 13:30, then rehearsals |
 
-### Why a fixed cube order?
+### Cube order chosen by voice ("adaptable", as the judge asked)
 
-An ACT policy learns "in this scene, do this". If in the demos the purple cube sometimes goes on
-the green one and sometimes the orange one does, the policy sees **the same scene with two
-different answers** and averages them: it reaches for the empty space *between* the cubes.
+The problem: ACT ignores words. One ACT trained on mixed orders sees **the same scene with
+different answers** (sometimes purple goes on green, sometimes orange does), averages them, and
+reaches for the empty space *between* the cubes. So the order has to be chosen by **which policy
+we run**, not by the sentence.
 
-With a fixed order, each stage always does the same thing:
-- stage 1: purple onto green, wherever green is;
-- stage 2: orange onto purple.
+The trick that keeps it small: only the **first** move depends on the order.
 
-The rules don't ask for a colour order, so it costs us zero points. Letting the order be chosen
-by voice would mean one policy for every pair of colours, about 6 instead of 2.
+| Stage | What happens | Policies |
+|---|---|---|
+| 1 | "Put **X** on **Y**" | **one small ACT per ordered colour pair**: 6 in total (`t3_s1_purple_on_green`, `t3_s1_orange_on_green`, …) |
+| 2 | "Put the last cube on the tower" | **1 ACT for every colour.** Only one cube is left on the table, so there's nothing to choose. Demos must cover all colour combinations |
+| 3 | "Push the tower 1 cm" | 1 ACT |
+
+- Voice: "Build the tower: orange at the bottom, then green, then purple." That's
+  `build_tower(order=[orange, green, purple])`, which runs `t3_s1_green_on_orange`, then
+  `t3_s2_last`, then `t3_push`, with a Gemini check after each stage.
+- **Safety net:** we record the default pair (purple on green) **twice as much**. If a pair the
+  judge asks for doesn't work, the elf says so honestly and proposes the default order.
+- **SmolVLA bet #2:** the same stage-1 demos, each with its own sentence ("Put the orange cube on
+  the green cube"), train **one** SmolVLA that understands the colours. Colours are much easier
+  to tell apart than bear and snowman, so this is SmolVLA's best chance. If it works, it
+  replaces the 6 ACTs.
+- Cost: T3 goes from about 140 to about 190 demos. It's worth it: "adaptable" gives
+  generalisation points (new instructions) and is exactly what the judge asked for.
 
 ### What is the camera model for, and do we need an API key?
 
@@ -99,8 +113,12 @@ words**. We use it three ways:
    trials, and points for perception and planning.
 3. **Telling the bear from the snowman** (both white with red hats), as a second opinion.
 
-It needs an API key. **Simplest: a free Gemini key from Google AI Studio** (2 minutes, free
-tier). Keep it in `.env` and never commit it.
+**Decision: Gemini**, with a free key from Google AI Studio (2 minutes, free tier). Keep it in
+`.env` and never commit it.
+
+Extra idea for the ElevenLabs prize, not verified yet: the ElevenLabs Python SDK (2.80) can send
+**images to the agent itself** (`send_multimodal_message` with uploaded files). If it works with
+our agent, the elf could "see" through ElevenLabs directly, and Gemini stays as the fallback.
 
 ---
 
@@ -185,9 +203,10 @@ maximum.
 | `t1_tree` | `Put the Christmas tree in the box` | 50 | random position and orientation, 1–3 figurines on the table |
 | `t1_bear` | `Put the polar bear in the box` | 60 | looks like the snowman, so more demos |
 | `t1_snowman` | `Put the snowman in the box` | 60 | same |
-| `t3_stack2` | `Put the purple cube on the green cube` | 50 | cubes scattered at random |
-| `t3_stack3` | `Put the orange cube on the purple cube` | 50 | starts from a 2-stack. Record it right after each `t3_stack2` demo |
-| `t3_push` | `Push the tower forward by 1 cm` | 40 | gentle, low push, from behind |
+| `t3_s1_purple_on_green` | `Put the purple cube on the green cube` | 40 | default pair, our safety net. Cubes scattered at random |
+| `t3_s1_<top>_on_<bottom>` ×5 | `Put the <top> cube on the <bottom> cube` | 20 each | the other 5 ordered pairs |
+| `t3_s2_last` | `Put the last cube on the tower` | 50 | starts from any 2-stack: record it right after each stage-1 demo. Cover all colours |
+| `t3_push` | `Push the tower forward by 1 cm` | 40 | gentle, low push, from behind. Vary the tower colours |
 | `t2_rack` | `Put the shapes on the rack` | ~20 | Saturday evening, for the data bonus and a try |
 
 ```bash
@@ -231,9 +250,20 @@ uv run lerobot-rollout --strategy.type=episodic --policy.path=outputs/pulled/t1_
   --dataset.num_episodes=10 --dataset.episode_time_s=25 --dataset.video=false --task="Put the polar bear in the box"
 ```
 
-- Write down success or fail for each episode. Then push `eval_*` to Mosaico with the success
-  labels. The Engineer checks whether the `mosaico` CLI can set metadata on a sequence; if not,
-  `evals.csv` in the repo, read by the memory service.
+- Write down success or fail for each episode. **Checked in the code: Mosaico 0.9 cannot change
+  a sequence's metadata after upload** (`sequence_update` only adds topics, and the CLI only
+  filters), and `lerobot_injector --metadata` applies to every episode of a dataset. So we
+  **split before pushing**, using LeRobot's own tool:
+
+  ```bash
+  uv run lerobot-edit-dataset --repo_id local/eval_t1_bear_v1 --root data/eval_t1_bear_v1 \
+    --new_root data/eval_t1_bear_v1_split --operation.type split \
+    --operation.splits '{"ok": [0,1,3,4,6,7,9], "fail": [2,5,8]}'
+  # → data/eval_t1_bear_v1_split/ok and .../fail; move them to data/eval_t1_bear_v1_ok and _fail, then upload + push each
+  ```
+
+  The outcome then lives in Mosaico as the `dataset` metadata (`…_ok` / `…_fail`), which can be
+  queried with `mosaico sequence ls -m dataset=eval_t1_bear_v1_ok`.
 - That gives a **success rate per model, stored in Mosaico**. It's what the elf quotes, and it
   becomes a slide.
 
@@ -274,7 +304,7 @@ flowchart LR
 
 ### 8.2 The agent (ElevenLabs dashboard)
 
-- **Voice:** a custom elf voice made with **Voice Design**. Santa gets a second designed voice.
+- **Voice:** a custom elf voice made with **Voice Design**.
 - **Languages:** turn on every language, plus the **language detection** system tool.
 - **Persona prompt:** cheerful, cheeky, short sentences. While a skill runs, it narrates what
   it's doing in one sentence. It never invents facts about its training: it always asks the
@@ -286,7 +316,7 @@ flowchart LR
 | `look` | — | the camera model lists the objects on the table |
 | `pick` | `object`: tree / bear / snowman | runs that skill, checks with the camera, retries up to 2× |
 | `pack_all` | — | `look` and then `pick` for every figurine still on the table |
-| `build_tower` | — | stack2 → check → stack3 → check, retrying per stage |
+| `build_tower` | `order`: 3 colours, bottom → top (default green, purple, orange) | stage 1 for that pair → check → last cube → check, retrying per stage |
 | `push_tower` | — | push → check |
 | `stop` | — | kills the running skill right away |
 | `memory` | `question` | asks the memory service (stats, last trials, who taught it) |
@@ -296,11 +326,24 @@ flowchart LR
   "Schneemann" or "снеговик", the LLM maps it to `snowman`.
 - **Hiding latency:** the agent speaks **before** each tool call ("On my way, little bear!"),
   which covers the 5–10 s it takes to load the model.
-- **To check early:** whether `stop` can be called by voice while `pick` is still running. That
-  needs an async tool handler and interruptions allowed. If it doesn't work, use a big physical
-  "stop" key on the Mac.
-- **Microphone:** the room is noisy. Use a headset or a close mic, and test turn-taking in the
-  real room. Plan B: push-to-talk.
+- **Stop by voice while a skill runs: half verified.**
+  - Checked in the SDK code (2.80): client tools run in a thread pool, off the conversation
+    thread, so the microphone keeps listening and a second tool (`stop`) can run while `pick` is
+    still running.
+  - What's left to check is whether the ElevenLabs server sends the `stop` call while `pick` hasn't
+    answered yet. Test it in 5 minutes with [`voice/elf.py`](voice/elf.py) (fake robot, the
+    procedure is at the top of the file). If it fails, `--background` makes `pick` answer
+    immediately and report the result when the skill ends.
+  - A physical "stop" key on the Mac stays as a backup.
+- **Microphone: Bluetooth headset**, the speaker possibly in another room. Three things to check:
+  - The elf's voice must come out of a **speaker at the station**, not in the headset, otherwise
+    the judges hear nothing. On macOS choose input and output separately (Sound settings).
+    `DefaultAudioInterface` uses the system defaults.
+  - Once the headset mic is on, Bluetooth switches to "call" quality (16 kHz). That's fine for
+    speech recognition, but test it.
+  - Whoever speaks from the other room **can't see the table**, so the elf has to say what it
+    sees (`look`). That's actually good for the show. During judging, though, the judges will
+    want to see someone at the station: decide on Sunday.
 
 ### 8.3 Memory service (cloud machine)
 
@@ -315,7 +358,7 @@ flowchart LR
 | ElevenLabs feature | Where we use it |
 |---|---|
 | Agents (speech to text, LLM, text to speech, turn-taking, interruptions) | The elf, live |
-| Voice Design | The elf's and Santa's voices |
+| Voice Design | The elf's own voice |
 | Multilingual and language detection | The multilingual show |
 | Sound Effects | Jingle on success, drumroll during the push, "oops" on a retry |
 | Music | The show intro and the video soundtrack |
@@ -329,29 +372,29 @@ moves, so this is where "beautiful" happens.
 
 ---
 
-## 9. The show (presentation)
+## 9. The show (presentation): draft, to refine on Sunday
+
+Principles agreed: **only we talk to the elf**, with no pre-recorded characters and nothing
+forced. It should feel like a natural conversation that happens to show everything.
 
 Languages on the team: **Voice and show** IT/EN, **one teammate** IT/EN, **one teammate**
 IT/EN/**RU**.
 
-| Time | Scene | Who |
+| Time | Beat | Who |
 |---|---|---|
-| 0:00 | **Cold open:** ElevenLabs music sting, lights on the station. A phone "rings": **Santa** (designed voice, pre-recorded clip) in Russian: emergency, the presents aren't packed! | Show host plays the call, the RU teammate translates with a smile |
-| 0:30 | **The elf introduces itself** live, in Italian, then turns to the judges in English. It presents its "teachers" | Elf + host |
-| 1:00 | **The teacher scene:** the Teacher says "I taught you everything!". The elf checks `memory`: "Sixty times. And twice you dropped the bear." | Teacher + elf |
-| 1:30 | **Task 1 live, three languages:** host in IT "Metti il pupazzo nella scatola"; RU teammate "Положи белого медведя в коробку", and the elf answers in Russian; EN "Pack whatever is left". A camera check is visible on screen | Whole team |
-| 3:00 | **Task 3:** "Build the tower!" Drumroll while it pushes, jingle when the tower survives | Host |
-| 4:00 | **Under the hood (45 s):** the architecture diagram, how Mosaico curated and evaluated the data, the run log numbers, SmolVLA if it won | Engineer |
-| 4:45 | **Judges' turn:** "Ask Elf-101 anything, in any language." It answers from its data | Elf |
-| 5:30 | **Close:** Santa calls back in another language to say thanks. The team gives the closing line | Everyone |
+| 0:00 | ElevenLabs music sting. The host says hi to the elf in Italian. The elf introduces itself and asks who these people are | Host + elf |
+| 0:30 | **The teacher, naturally:** "Do you remember who taught you?" The elf checks `memory`: "Sixty times. And twice you dropped the bear." | Teacher + elf |
+| 1:00 | **Task 1, three languages, one request each:** IT "Metti il pupazzo nella scatola", RU "Положи белого медведя в коробку" (the elf answers in Russian), EN "Pack whatever is left". The camera check shows on the screen | Whole team |
+| 2:30 | **Task 3, order chosen live:** "Orange at the bottom, then green, then purple." Drumroll while it pushes, jingle if the tower survives | Host |
+| 3:30 | **Under the hood (45 s):** architecture, how Mosaico selected and evaluated the data, run log numbers | Engineer |
+| 4:15 | **The judges' turn:** "Ask it anything, in any language." | Judges + elf |
 
 - The official trials (3 per task) run separately and in **"trial mode"**: short lines, and
   the elf only says what's needed. The show is **"show mode"**, a different prompt or flag.
 - **Plan B:** a 60–90 s video shot on Sunday morning with the best runs, backstage timelapse,
   ElevenLabs music and a dub into 3 languages. If the live demo fails, we play it and keep
   talking.
-- **Film everything from now on** with a phone: demos, the first wobbly policy, the team at
-  night. That's the raw material for the video.
+- **Film everything from now on** with a phone. The shot list is in §14.
 
 ---
 
@@ -365,11 +408,11 @@ IT/EN/**RU**.
 | 12:00–13:00 | **Smoke test** | **Smoke test** | ElevenLabs agent: voice design, persona, languages, tools as stubs |
 | 13:00–13:30 | Lunch in shifts: **the arm keeps going** | | |
 | 13:30–15:30 | Record `t1_tree`, `t1_bear`, `t1_snowman` | Resets objects, then upload and push each dataset. **Starts T1 v1 training** as each finishes | `elf.py` with a fake robot (tools print instead of moving). Memory service skeleton on the cloud |
-| 15:30–17:30 | Record `t3_stack2` + `t3_stack3`, then `t3_push` | Pull T1 v1. **Arm slot 16:30–16:50**: 10 eval trials per skill. Upload, push, train T3 v1 | Camera check (`look`, verify). Sound effects and music generation |
+| 15:30–17:30 | Record `t3_s1_purple_on_green` + `t3_s2_last`, then `t3_push`. The other pairs come in the evening | Pull T1 v1. **Arm slot 16:30–16:50**: 10 eval trials per skill. Upload, push, train T3 v1 | Camera check (`look`, verify). Sound effects and music generation |
 | 17:30–19:30 | Extra T1 demos where v1 failed | Skill launcher (`lerobot-rollout --duration`) called from `elf.py` | **First voice → arm test on the Mac (~18:00)** |
 | 19:30–20:30 | Dinner in shifts | | |
-| 20:30–22:15 | **Evening-light demos** for T1 and T3. `t2_rack` ×20 | T3 v1 eval. Curation queries in Mosaico. Grid check of other teams | Judges' screen, Santa clips, show script |
-| 22:15–22:50 | Push everything | **Start overnight runs in tmux:** T1 v2, T3 v2, T2 v1, SmolVLA bet | Commit the code. Write the open issues for tomorrow |
+| 20:30–22:15 | **Evening light:** the other 5 `t3_s1_*` pairs (20 each), extra T1 demos, `t2_rack` ×20 if time is left | T3 v1 eval. Curation queries in Mosaico. Grid check of other teams | Judges' screen, show script |
+| 22:15–22:50 | Push everything | **Start overnight runs in tmux:** T1 v2, the 6 `t3_s1_*` ACTs, T3 v2, SmolVLA bets (T1 all, T3 stage 1 all), T2 v1 if recorded | Commit the code. Write the open issues for tomorrow |
 
 ### Sunday 29 (08:00 → 16:00)
 
@@ -410,4 +453,46 @@ IT/EN/**RU**.
    autonomous trial recordings count?
 3. **Judging format:** when do the judges come to our station, how long do we have, and is the
    show separate from the 3 trials per task?
-4. Can we use **speakers** for Santa and the elf during judging?
+4. Can we use **speakers** for the elf during judging, and may we talk to it from outside the
+   station (Bluetooth headset)?
+
+---
+
+## 13. What the Windows teammate can do right now (no robot needed)
+
+1. **Gemini check:** get the key, then write a 30-line `voice/vision.py`: image in, JSON out
+   (`{"on_table": [...], "in_box": [...]}`). **Test it on the 5 photos of our station** taken
+   this morning, especially bear vs snowman.
+2. **ElevenLabs agent** in the dashboard: Voice Design for the elf, persona prompt, every
+   language + language detection, then the client tools `pick` and `stop` (§8.2).
+3. **Stop test** with [`voice/elf.py`](voice/elf.py) and the Bluetooth headset:
+   `uv run --with "elevenlabs[pyaudio]" python voice/elf.py`. Tell the team the result.
+4. **Sounds:** generate the jingle, drumroll, "oops" and applause with Sound Effects, plus
+   10–15 s of intro music. Save them in `voice/sfx/`.
+5. **ssh from Windows** (built-in OpenSSH): put the `.pem` in `C:\Users\<you>\.ssh\`, restrict
+   it with `icacls <key>.pem /inheritance:r /grant:r "%USERNAME%:R"`, and use the same
+   `~/.ssh/config` block as the README. Then on the cloud machine, write the first memory query
+   with the `mosaicolabs` SDK (number of sequences per dataset for our team) and wrap it in
+   FastAPI (§8.3).
+6. Add the remaining tools to `elf.py`: `look`, `pack_all`, `build_tower(order)`,
+   `push_tower`, `memory`, `play_sfx`. Still with the fake robot, so the Mac only has to swap
+   `run_skill()`.
+
+---
+
+## 14. What to film (for the plan B video and the show)
+
+Phone, horizontal, 5–10 s per shot. Keep everything in one shared album.
+
+| Shot | Why |
+|---|---|
+| The Teacher's hand on the leader arm with the follower copying it, close and wide | "How we teach the elf", the core of the story |
+| The scene reset between demos (speed it up ×8 in the edit) | Timelapse: "400 demonstrations" |
+| **The first policy that fails** (wobbly, misses the bear) | The "before" in before and after. Judges love seeing the progress |
+| The same skill working, later | The "after" |
+| The terminal or Mosaico listing filling up with our sequences | Shows the data side, which is 7 points |
+| The training curves on the dashboard | Shows "learning" |
+| Someone talking to the elf in IT / EN / RU, with the arm moving | The multilingual voice moment |
+| A camera-check retry ("oops, again") | Shows the robot's intelligence |
+| The team at night, food, laughs (2–3 shots) | Story and energy |
+| **Sunday morning: one clean full run per task** (best take, steady phone) | The core of the plan B video |

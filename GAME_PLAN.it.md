@@ -38,10 +38,10 @@ Cosa **non** facciamo, di proposito:
 |---|---|---|
 | Task 1, impacchettare i giocattoli | 10 | 3 policy ACT (albero, orso, pupazzo) messe in fila dalla voce, con controllo dalla telecamera e nuovo tentativo |
 | Task 2, forme sui pioli | 15 | Bassa priorità: circa 20 dimostrazioni, un ACT, tentativo se resta tempo |
-| Task 3, torre di cubi | 20 | 3 policy ACT (torre da 2, torre da 3, spinta) con controllo e nuovo tentativo a ogni fase. L'impilamento da solo vale 9 |
+| Task 3, torre di cubi | 20 | Ordine scelto a voce: "X su Y" → "ultimo cubo" → spinta, con controllo e nuovo tentativo a ogni fase. L'impilamento da solo vale 9 |
 | **Voce ElevenLabs** | **20** | La voce *decide* cosa fa il robot (8). La voce comanda le azioni e risponde con i dati Mosaico (7). Bassa latenza, interruzioni, tutte le lingue (5) |
 | **Approccio AI e tecnico** | **20** | Policy imparate, un modello che controlla il risultato dalla telecamera, nuovi tentativi (8). Mosaico usato per scegliere gli episodi, valutare e spiegare (7). Posizioni, luce e lingue diverse (5) |
-| **Innovazione e creatività** | **15** | Personaggio dell'elfo, telefonata di Babbo Natale, spettacolo dal vivo in più lingue, schermo per i giudici |
+| **Innovazione e creatività** | **15** | Personaggio dell'elfo, spettacolo dal vivo naturale in più lingue, ordine dei cubi scelto dal vivo, schermo per i giudici |
 | Bonus dati | +5 | Tanti episodi validi e variati caricati su Mosaico, comprese le prove autonome |
 
 Regole dei giudici da ricordare:
@@ -63,28 +63,43 @@ Regole dei giudici da ricordare:
 | Computer | I 2 Mac gestiscono i bracci, le registrazioni e il programma vocale. Il portatile Windows lavora via ssh sulla macchina cloud e sviluppa il codice vocale con un finto robot |
 | Ordine dei task | **T1 → T3 → T2** |
 | Approccio T1 | **Un ACT per figurina**. "Impacchetta tutto" li fa partire uno dopo l'altro |
-| Approccio T3 | **3 policy: torre da 2 → torre da 3 → spinta**, con l'ordine dei colori fisso (verde, viola, arancione) |
+| Approccio T3 | **Ordine dei cubi scelto a voce ogni volta** (il giudice ha detto che "adattabile" vale di più): "X su Y" (un ACT per coppia di colori) → "ultimo cubo sulla torre" (un ACT, funziona con qualsiasi colore) → spinta. Vedi sotto |
 | Come partono le abilità | Oggi: un processo `lerobot-rollout --duration=N` per ogni abilità, e l'elfo parla mentre il modello si carica. Domani, solo se l'attesa è brutta: un nostro runner che tiene tutte le policy caricate |
 | Voce | Agente ElevenLabs + **client tools** in Python sul Mac. Tutte le lingue attive, rilevamento automatico della lingua attivo |
 | Memoria | Un piccolo servizio sulla macchina cloud interroga Mosaico, e il Mac lo raggiunge con un tunnel ssh |
-| Autoverifica | Un modello di visione guarda un'immagine della telecamera frontale: "cosa c'è sul tavolo?" e "è nella scatola?", poi nuovo tentativo se serve |
+| Autoverifica | **Gemini** (chiave gratuita da Google AI Studio) guarda un'immagine della telecamera frontale: "cosa c'è sul tavolo?" e "è nella scatola?", poi nuovo tentativo se serve |
 | Prove autonome | Registrate anche loro (`--strategy.type=episodic`), caricate su Mosaico ed etichettate come riuscite o fallite |
 | Dati delle altre squadre | Solo dopo aver controllato a occhio la disposizione delle telecamere, e tenuti solo se un confronto misurato dimostra che aiutano |
 | SmolVLA | Scommessa in parallelo: allenato di notte sugli stessi dati, mentre la GPU sarebbe ferma |
 | Scadenze (dom) | Ultimi dati alle 09:00, ultimi modelli alle 12:00, codice bloccato alle 13:30, poi prove generali |
 
-### Perché un ordine fisso dei cubi?
+### Ordine dei cubi scelto a voce ("adattabile", come chiesto dal giudice)
 
-Una policy ACT impara "in questa scena, fai questo". Se nelle dimostrazioni a volte il viola va
-sul verde e altre volte ci va l'arancione, la policy vede **la stessa scena con due risposte
-diverse** e fa la media: allunga la mano nel vuoto *tra* i due cubi.
+Il problema: ACT ignora le parole. Un solo ACT allenato su ordini diversi vede **la stessa scena
+con risposte diverse** (a volte il viola va sul verde, a volte ci va l'arancione), fa la media e
+allunga la mano nel vuoto *tra* i cubi. Quindi l'ordine va scelto decidendo **quale policy far
+partire**, non con la frase.
 
-Con l'ordine fisso ogni fase fa sempre la stessa cosa:
-- fase 1: il viola sul verde, ovunque si trovi il verde;
-- fase 2: l'arancione sul viola.
+Il trucco che tiene le cose piccole: solo la **prima** mossa dipende dall'ordine.
 
-Il regolamento non chiede un ordine dei colori, quindi non perdiamo punti. Far scegliere
-l'ordine a voce richiederebbe una policy per ogni coppia di colori, circa 6 invece di 2.
+| Fase | Cosa succede | Policy |
+|---|---|---|
+| 1 | "Metti **X** su **Y**" | **un piccolo ACT per ogni coppia ordinata di colori**: 6 in tutto (`t3_s1_purple_on_green`, `t3_s1_orange_on_green`, …) |
+| 2 | "Metti l'ultimo cubo sulla torre" | **1 ACT per qualsiasi colore.** Sul tavolo resta un solo cubo, quindi non c'è niente da scegliere. Le dimostrazioni devono coprire tutte le combinazioni di colori |
+| 3 | "Spingi la torre di 1 cm" | 1 ACT |
+
+- A voce: "Costruisci la torre: arancione sotto, poi verde, poi viola." Diventa
+  `build_tower(order=[orange, green, purple])`, che fa partire `t3_s1_green_on_orange`, poi
+  `t3_s2_last`, poi `t3_push`, con un controllo Gemini dopo ogni fase.
+- **Rete di sicurezza:** la coppia predefinita (viola sul verde) la registriamo **il doppio**.
+  Se una coppia chiesta dal giudice non funziona, l'elfo lo dice con onestà e propone l'ordine
+  predefinito.
+- **Scommessa SmolVLA n. 2:** le stesse dimostrazioni della fase 1, ognuna con la sua frase
+  ("Put the orange cube on the green cube"), allenano **un solo** SmolVLA che capisce i colori. I
+  colori sono molto più facili da distinguere di orso e pupazzo, quindi è la sua occasione
+  migliore. Se funziona, sostituisce i 6 ACT.
+- Costo: il T3 passa da circa 140 a circa 190 dimostrazioni. Ne vale la pena: "adattabile" dà
+  punti di generalizzazione (istruzioni nuove) ed è esattamente quello che ha chiesto il giudice.
 
 ### A cosa serve il modello di visione, e serve una chiave API?
 
@@ -100,8 +115,13 @@ usiamo in tre modi:
 3. **Distinguere l'orso dal pupazzo** (entrambi bianchi con il cappello rosso), come secondo
    parere.
 
-Serve una chiave API. **La via più semplice: una chiave gratuita di Gemini da Google AI Studio**
-(2 minuti, piano gratuito). Va solo nel file `.env` e non va mai committata.
+**Decisione: Gemini**, con una chiave gratuita da Google AI Studio (2 minuti, piano gratuito).
+Va solo nel file `.env` e non va mai committata.
+
+Idea in più per il premio ElevenLabs, non ancora verificata: l'SDK Python di ElevenLabs (2.80)
+può mandare **immagini all'agente stesso** (`send_multimodal_message` con file caricati). Se
+funziona con il nostro agente, l'elfo potrebbe "vedere" direttamente tramite ElevenLabs, e Gemini
+resterebbe come riserva.
 
 ---
 
@@ -192,9 +212,10 @@ impostata è solo un massimo.
 | `t1_tree` | `Put the Christmas tree in the box` | 50 | posizione e orientamento a caso, 1–3 figurine sul tavolo |
 | `t1_bear` | `Put the polar bear in the box` | 60 | somiglia al pupazzo, quindi più dimostrazioni |
 | `t1_snowman` | `Put the snowman in the box` | 60 | idem |
-| `t3_stack2` | `Put the purple cube on the green cube` | 50 | cubi sparsi a caso |
-| `t3_stack3` | `Put the orange cube on the purple cube` | 50 | parte da una torre da 2. Registratela subito dopo ogni dimostrazione di `t3_stack2` |
-| `t3_push` | `Push the tower forward by 1 cm` | 40 | spinta delicata e bassa, da dietro |
+| `t3_s1_purple_on_green` | `Put the purple cube on the green cube` | 40 | coppia predefinita, la nostra rete di sicurezza. Cubi sparsi a caso |
+| `t3_s1_<sopra>_on_<sotto>` ×5 | `Put the <sopra> cube on the <sotto> cube` | 20 ciascuna | le altre 5 coppie ordinate |
+| `t3_s2_last` | `Put the last cube on the tower` | 50 | parte da una torre da 2 qualsiasi: registratela subito dopo ogni dimostrazione della fase 1. Coprite tutti i colori |
+| `t3_push` | `Push the tower forward by 1 cm` | 40 | spinta delicata e bassa, da dietro. Variate i colori della torre |
 | `t2_rack` | `Put the shapes on the rack` | ~20 | sabato sera, per il bonus dati e per un tentativo |
 
 ```bash
@@ -238,9 +259,20 @@ uv run lerobot-rollout --strategy.type=episodic --policy.path=outputs/pulled/t1_
   --dataset.num_episodes=10 --dataset.episode_time_s=25 --dataset.video=false --task="Put the polar bear in the box"
 ```
 
-- Annotate riuscita o fallimento per ogni episodio, poi caricate gli `eval_*` su Mosaico con
-  queste etichette. L'Ingegnere verifica se la CLI `mosaico` può impostare i metadati su una
-  sequenza; se non può, si usa un file `evals.csv` nella repo, letto dal servizio memoria.
+- Annotate riuscita o fallimento per ogni episodio. **Verificato nel codice: Mosaico 0.9 non
+  permette di cambiare i metadati di una sequenza dopo il caricamento** (`sequence_update`
+  aggiunge solo topic e la CLI fa solo filtri), e `lerobot_injector --metadata` vale per tutti gli
+  episodi di un dataset. Quindi **dividiamo prima di caricare**, con lo strumento di LeRobot:
+
+  ```bash
+  uv run lerobot-edit-dataset --repo_id local/eval_t1_bear_v1 --root data/eval_t1_bear_v1 \
+    --new_root data/eval_t1_bear_v1_split --operation.type split \
+    --operation.splits '{"ok": [0,1,3,4,6,7,9], "fail": [2,5,8]}'
+  # → data/eval_t1_bear_v1_split/ok e .../fail; spostateli in data/eval_t1_bear_v1_ok e _fail, poi upload + push di ciascuno
+  ```
+
+  Il risultato resta così in Mosaico nel metadato `dataset` (`…_ok` / `…_fail`), e si può
+  interrogare con `mosaico sequence ls -m dataset=eval_t1_bear_v1_ok`.
 - Il risultato è una **percentuale di successo per ogni modello, salvata in Mosaico**. È quella
   che l'elfo cita, e diventa una slide.
 
@@ -283,8 +315,7 @@ flowchart LR
 
 ### 8.2 L'agente (dashboard ElevenLabs)
 
-- **Voce:** una voce da elfo creata con **Voice Design**. Babbo Natale ha una seconda voce creata
-  allo stesso modo.
+- **Voce:** una voce da elfo creata con **Voice Design**.
 - **Lingue:** attivatele tutte, e aggiungete lo strumento di sistema **language detection**
   (rilevamento della lingua).
 - **Prompt del personaggio:** allegro, sfacciato, frasi brevi. Mentre un'abilità è in corso
@@ -297,7 +328,7 @@ flowchart LR
 | `look` | — | il modello di visione elenca gli oggetti sul tavolo |
 | `pick` | `object`: tree / bear / snowman | fa partire l'abilità, controlla dalla telecamera, riprova fino a 2 volte |
 | `pack_all` | — | `look`, poi `pick` per ogni figurina ancora sul tavolo |
-| `build_tower` | — | torre da 2 → controllo → torre da 3 → controllo, riprovando la singola fase |
+| `build_tower` | `order`: 3 colori, dal basso verso l'alto (predefinito verde, viola, arancione) | fase 1 per quella coppia → controllo → ultimo cubo → controllo, riprovando la singola fase |
 | `push_tower` | — | spinta → controllo |
 | `stop` | — | ferma subito l'abilità in corso |
 | `memory` | `question` | interroga il servizio memoria (statistiche, ultime prove, chi gliel'ha insegnato) |
@@ -307,11 +338,24 @@ flowchart LR
   "снеговик", l'LLM lo traduce in `snowman`.
 - **Nascondere l'attesa:** l'agente parla **prima** di ogni chiamata ai tool ("Arrivo,
   orsetto!"), e copre i 5–10 secondi di caricamento del modello.
-- **Da verificare presto:** se `stop` si può chiamare a voce mentre `pick` è ancora in corso.
-  Serve un gestore del tool asincrono e le interruzioni permesse. Se non funziona: un grosso tasto
-  fisico di "stop" sul Mac.
-- **Microfono:** la sala è rumorosa. Usate cuffie con microfono o un microfono vicino, e provate i
-  turni di parola nella sala vera. Piano B: parlare tenendo premuto un tasto.
+- **Stop a voce mentre un'abilità è in corso: verificato a metà.**
+  - Controllato nel codice dell'SDK (2.80): i client tools girano in un pool di thread, separati
+    dalla conversazione, quindi il microfono continua ad ascoltare e un secondo tool (`stop`) può
+    girare mentre `pick` è ancora in corso.
+  - Resta da verificare se il server ElevenLabs manda la chiamata a `stop` mentre `pick` non ha
+    ancora risposto. Si prova in 5 minuti con [`voice/elf.py`](voice/elf.py) (robot finto, la
+    procedura è all'inizio del file). Se non funziona, con `--background` `pick` risponde subito
+    e comunica il risultato quando l'abilità finisce.
+  - Un tasto fisico di "stop" sul Mac resta come riserva.
+- **Microfono: cuffie Bluetooth**, chi parla magari da un'altra stanza. Tre cose da controllare:
+  - La voce dell'elfo deve uscire da una **cassa alla postazione**, non nelle cuffie, altrimenti
+    i giudici non sentono niente. Su macOS si scelgono ingresso e uscita separatamente
+    (Impostazioni Suono). `DefaultAudioInterface` usa i dispositivi predefiniti del sistema.
+  - Quando il microfono delle cuffie è attivo, il Bluetooth passa alla qualità "chiamata"
+    (16 kHz). Per il riconoscimento vocale va bene, ma provatelo.
+  - Chi parla dall'altra stanza **non vede il tavolo**, quindi l'elfo deve dire cosa vede
+    (`look`). Per lo spettacolo è anzi un vantaggio. Durante la valutazione, però, i giudici
+    vorranno qualcuno alla postazione: decidetelo domenica.
 
 ### 8.3 Servizio memoria (macchina cloud)
 
@@ -326,7 +370,7 @@ flowchart LR
 | Funzione ElevenLabs | Dove la usiamo |
 |---|---|
 | Agents (riconoscimento vocale, LLM, sintesi vocale, turni di parola, interruzioni) | L'elfo, dal vivo |
-| Voice Design | Le voci dell'elfo e di Babbo Natale |
+| Voice Design | La voce dell'elfo |
 | Multilingua e rilevamento della lingua | Lo spettacolo in più lingue |
 | Sound Effects | Jingle quando riesce, rullo di tamburi durante la spinta, "ops" quando riprova |
 | Music | La sigla dello spettacolo e la colonna sonora del video |
@@ -340,21 +384,22 @@ mentre il braccio si muove, quindi è lì che il progetto diventa "bello".
 
 ---
 
-## 9. Lo spettacolo (presentazione)
+## 9. Lo spettacolo (presentazione): bozza, da rifinire domenica
+
+Principi concordati: **con l'elfo parliamo solo noi**, senza personaggi pre-registrati e senza
+niente di forzato. Deve sembrare una conversazione naturale che però mostra tutto.
 
 Lingue della squadra: **Voce e spettacolo** IT/EN, **un compagno** IT/EN, **un compagno**
 IT/EN/**RU**.
 
-| Minuto | Scena | Chi |
+| Minuto | Momento | Chi |
 |---|---|---|
-| 0:00 | **Apertura:** stacco musicale ElevenLabs, luci sulla postazione. "Squilla" un telefono: è **Babbo Natale** (voce creata con Voice Design, clip pre-registrata) che chiama in russo: emergenza, i regali non sono impacchettati! | Chi conduce fa partire la chiamata, il compagno che parla russo traduce sorridendo |
-| 0:30 | **L'elfo si presenta** dal vivo in italiano, poi si gira verso i giudici in inglese. Presenta i suoi "maestri" | Elfo + chi conduce |
-| 1:00 | **Scena del maestro:** il Maestro dice "Ti ho insegnato tutto io!". L'elfo consulta `memory`: "Sessanta volte. E due volte hai fatto cadere l'orso." | Maestro + elfo |
-| 1:30 | **Task 1 dal vivo, in tre lingue:** chi conduce in IT "Metti il pupazzo nella scatola"; il compagno RU "Положи белого медведя в коробку", e l'elfo risponde in russo; EN "Pack whatever is left". Il controllo dalla telecamera si vede sullo schermo | Tutta la squadra |
-| 3:00 | **Task 3:** "Costruisci la torre!" Rullo di tamburi durante la spinta, jingle se la torre resta in piedi | Chi conduce |
-| 4:00 | **Sotto il cofano (45 secondi):** schema dell'architettura, come Mosaico ha scelto e valutato i dati, i numeri del registro, SmolVLA se ha vinto | Ingegnere |
-| 4:45 | **Tocca ai giudici:** "Chiedete qualsiasi cosa a Elfo-101, in qualsiasi lingua." Risponde con i suoi dati | Elfo |
-| 5:30 | **Chiusura:** Babbo Natale richiama in un'altra lingua per ringraziare. La squadra dice la battuta finale | Tutti |
+| 0:00 | Stacco musicale ElevenLabs. Chi conduce saluta l'elfo in italiano. L'elfo si presenta e chiede chi sono queste persone | Chi conduce + elfo |
+| 0:30 | **Il maestro, con naturalezza:** "Ti ricordi chi ti ha insegnato?" L'elfo consulta `memory`: "Sessanta volte. E due volte hai fatto cadere l'orso." | Maestro + elfo |
+| 1:00 | **Task 1 in tre lingue, una richiesta ciascuno:** IT "Metti il pupazzo nella scatola", RU "Положи белого медведя в коробку" (l'elfo risponde in russo), EN "Pack whatever is left". Il controllo dalla telecamera si vede sullo schermo | Tutta la squadra |
+| 2:30 | **Task 3 con l'ordine scelto dal vivo:** "Arancione sotto, poi verde, poi viola." Rullo di tamburi durante la spinta, jingle se la torre resta in piedi | Chi conduce |
+| 3:30 | **Sotto il cofano (45 secondi):** architettura, come Mosaico ha scelto e valutato i dati, i numeri del registro | Ingegnere |
+| 4:15 | **Tocca ai giudici:** "Chiedetegli qualsiasi cosa, in qualsiasi lingua." | Giudici + elfo |
 
 - Le prove ufficiali (3 per task) si fanno separatamente e in **"modalità prova"**: frasi brevi,
   l'elfo dice solo lo stretto necessario. Lo spettacolo è in **"modalità show"**, con un prompt o
@@ -362,8 +407,7 @@ IT/EN/**RU**.
 - **Piano B:** un video di 60–90 secondi girato domenica mattina con le prove migliori, un
   timelapse del dietro le quinte, la musica ElevenLabs e il doppiaggio in 3 lingue. Se la demo dal
   vivo fallisce, lo facciamo partire e continuiamo a parlare.
-- **Filmate tutto da adesso** con il telefono: le dimostrazioni, la prima policy traballante, la
-  squadra di notte. È il materiale per il video.
+- **Filmate tutto da adesso** con il telefono. L'elenco delle riprese è nel §14.
 
 ---
 
@@ -377,11 +421,11 @@ IT/EN/**RU**.
 | 12:00–13:00 | **Prova completa** | **Prova completa** | Agente ElevenLabs: voice design, personaggio, lingue, tool ancora finti |
 | 13:00–13:30 | Pranzo a turni: **il braccio non si ferma** | | |
 | 13:30–15:30 | Registra `t1_tree`, `t1_bear`, `t1_snowman` | Rimette a posto gli oggetti, poi carica sul cloud e su Mosaico ogni dataset. **Lancia l'addestramento T1 v1** man mano che i dataset sono pronti | `elf.py` con un finto robot (i tool stampano invece di muovere). Bozza del servizio memoria sul cloud |
-| 15:30–17:30 | Registra `t3_stack2` + `t3_stack3`, poi `t3_push` | Scarica T1 v1. **Braccio prenotato 16:30–16:50**: 10 prove di valutazione per abilità. Caricamenti, poi addestramento T3 v1 | Verifica dalla telecamera (`look`, controllo). Generazione di effetti sonori e musica |
+| 15:30–17:30 | Registra `t3_s1_purple_on_green` + `t3_s2_last`, poi `t3_push`. Le altre coppie la sera | Scarica T1 v1. **Braccio prenotato 16:30–16:50**: 10 prove di valutazione per abilità. Caricamenti, poi addestramento T3 v1 | Verifica dalla telecamera (`look`, controllo). Generazione di effetti sonori e musica |
 | 17:30–19:30 | Dimostrazioni extra di T1 dove v1 ha sbagliato | Avvio delle abilità (`lerobot-rollout --duration`) chiamato da `elf.py` | **Primo test voce → braccio sul Mac (circa alle 18)** |
 | 19:30–20:30 | Cena a turni | | |
-| 20:30–22:15 | **Dimostrazioni con la luce della sera** per T1 e T3. `t2_rack` ×20 | Valutazione di T3 v1. Query di selezione in Mosaico. Griglia di confronto con le altre squadre | Schermo per i giudici, clip di Babbo Natale, copione dello spettacolo |
-| 22:15–22:50 | Carica tutto | **Lancia gli addestramenti notturni in tmux:** T1 v2, T3 v2, T2 v1, scommessa SmolVLA | Commit del codice. Annota i problemi aperti per domani |
+| 20:30–22:15 | **Luce della sera:** le altre 5 coppie `t3_s1_*` (20 ciascuna), dimostrazioni extra di T1, `t2_rack` ×20 se resta tempo | Valutazione di T3 v1. Query di selezione in Mosaico. Griglia di confronto con le altre squadre | Schermo per i giudici, copione dello spettacolo |
+| 22:15–22:50 | Carica tutto | **Lancia gli addestramenti notturni in tmux:** T1 v2, i 6 ACT `t3_s1_*`, T3 v2, scommesse SmolVLA (tutto T1, tutta la fase 1 di T3), T2 v1 se registrato | Commit del codice. Annota i problemi aperti per domani |
 
 ### Domenica 29 (08:00 → 16:00)
 
@@ -422,4 +466,47 @@ IT/EN/**RU**.
    registrazioni delle prove autonome contano?
 3. **Formato della valutazione:** quando passano i giudici dalla nostra postazione, quanto tempo
    abbiamo, e lo spettacolo è separato dalle 3 prove per task?
-4. Possiamo usare delle **casse** per Babbo Natale e per l'elfo durante la valutazione?
+4. Possiamo usare delle **casse** per l'elfo durante la valutazione, e possiamo parlargli da fuori
+   dalla postazione (cuffie Bluetooth)?
+
+---
+
+## 13. Cosa può fare subito chi ha Windows (senza robot)
+
+1. **Controllo con Gemini:** prendere la chiave, poi scrivere `voice/vision.py` (una trentina di
+   righe): entra un'immagine, esce un JSON (`{"on_table": [...], "in_box": [...]}`). **Provarlo
+   sulle 5 foto della nostra postazione** scattate stamattina, soprattutto per orso e pupazzo.
+2. **Agente ElevenLabs** nella dashboard: Voice Design per l'elfo, prompt del personaggio, tutte
+   le lingue + rilevamento della lingua, poi i client tools `pick` e `stop` (§8.2).
+3. **Prova dello stop** con [`voice/elf.py`](voice/elf.py) e le cuffie Bluetooth:
+   `uv run --with "elevenlabs[pyaudio]" python voice/elf.py`. Comunicare il risultato alla
+   squadra.
+4. **Suoni:** generare jingle, rullo di tamburi, "ops" e applausi con Sound Effects, più 10–15
+   secondi di musica per l'apertura. Salvarli in `voice/sfx/`.
+5. **ssh da Windows** (OpenSSH è già incluso): mettere il `.pem` in `C:\Users\<tu>\.ssh\`,
+   restringerne i permessi con `icacls <chiave>.pem /inheritance:r /grant:r "%USERNAME%:R"`, e
+   usare lo stesso blocco `~/.ssh/config` del README. Poi, sulla macchina cloud, scrivere la prima
+   query di memoria con l'SDK `mosaicolabs` (quante sequenze ha la nostra squadra per ogni
+   dataset) e metterla dentro FastAPI (§8.3).
+6. Aggiungere a `elf.py` i tool che mancano: `look`, `pack_all`, `build_tower(order)`,
+   `push_tower`, `memory`, `play_sfx`. Sempre con il robot finto, così sul Mac basterà sostituire
+   `run_skill()`.
+
+---
+
+## 14. Cosa filmare (per il video di riserva e per lo spettacolo)
+
+Telefono in orizzontale, 5–10 secondi per ripresa. Mettete tutto in un unico album condiviso.
+
+| Ripresa | Perché |
+|---|---|
+| La mano del Maestro sul braccio guida e il follower che la copia, da vicino e da lontano | "Come insegniamo all'elfo", il cuore della storia |
+| Il riposizionamento degli oggetti tra una dimostrazione e l'altra (accelerato ×8 al montaggio) | Timelapse: "400 dimostrazioni" |
+| **La prima policy che sbaglia** (traballa, manca l'orso) | Il "prima" del prima e dopo. Ai giudici piace vedere i progressi |
+| La stessa abilità che funziona, più tardi | Il "dopo" |
+| Il terminale o l'elenco di Mosaico che si riempie con le nostre sequenze | Mostra la parte dati, che vale 7 punti |
+| Le curve di addestramento nella dashboard | Fa vedere che "impara" |
+| Qualcuno che parla all'elfo in IT / EN / RU, con il braccio che si muove | Il momento della voce multilingua |
+| Un nuovo tentativo dopo il controllo dalla telecamera ("ops, riprovo") | Mostra l'intelligenza del robot |
+| La squadra di notte, cibo, risate (2–3 riprese) | Storia ed energia |
+| **Domenica mattina: una prova completa pulita per ogni task** (la migliore, telefono fermo) | Il cuore del video di riserva |

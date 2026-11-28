@@ -6,13 +6,16 @@ flags change. Each run is a fresh `lerobot-rollout` process: that costs a few
 seconds of model load and camera open, but it means a wedged skill can be killed
 and retried without taking the rest of the system down.
 
-TODO at the event, in this order:
-  1. `uv run lerobot-rollout --help` -- if it has a native episode/step limit, use
-     it instead of the wall-clock stop in _stop(); a policy stopped mid-motion
-     leaves the arm wherever it was.
-  2. Time one call (`just skill stack_cube`). If startup is over ~8 s, the demo
-     will drag between skills: move to a warm process that loads every policy and
-     opens the cameras once, and keep this subprocess path as the fallback.
+`--duration` bounds the control loop, so the rollout ends and tears itself down
+instead of being killed mid-motion; the wall-clock stop in _stop() is only the
+backstop now. Its output is relayed line by line rather than captured, because a
+silent 30 seconds looks exactly like a wedged process.
+
+TODO at the event:
+  * Time one call (`just skill pick_and_box bear`). Startup -- torch, the policy,
+    two cameras -- is pure overhead paid on every skill. If it is over ~8 s the demo
+    will drag between skills: move to a warm process that loads every policy and
+    opens the cameras once, and keep this subprocess path as the fallback.
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ import signal
 import subprocess
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 
 from . import grasp, homing, journal
@@ -81,6 +85,17 @@ def rename_map(skill: Skill) -> str:
     return json.dumps(mapping) if mapping else ""
 
 
+def _relay(proc: subprocess.Popen, sink: deque[str]) -> None:
+    """Print the child's output as it arrives, keeping the tail for the journal."""
+    if proc.stdout is None:
+        return
+    for line in proc.stdout:
+        line = line.rstrip()
+        if line:
+            print(f"[rollout] {line}", flush=True)
+            sink.append(line)
+
+
 def build_command(skill: Skill, cameras: str) -> list[str]:
     if rehearsal():
         # Spend roughly as long as the real skill would, so the conversation's
@@ -98,6 +113,12 @@ def build_command(skill: Skill, cameras: str) -> list[str]:
         f"--robot.cameras={cameras}",
         f"--policy.path={skill.policy_path}",
         f"--task={skill.task}",
+        # Without this lerobot-rollout runs FOREVER (`duration: float = 0.0` means
+        # "24/7 mode"), so the only way a skill ever ended was us killing it, which
+        # leaves the arm wherever it happened to be mid-motion. Given a duration it
+        # stops itself and runs its own teardown: motors parked, bus and cameras
+        # released. The wall-clock kill in _stop() stays as the backstop.
+        f"--duration={skill.timeout_s}",
     ]
     if mapping := rename_map(skill):
         cmd.append(f"--rename_map={mapping}")
@@ -175,7 +196,13 @@ class SkillRunner:
                 dataset=skill.dataset, task=skill.task, order=order,
                 source="rehearsal" if rehearsal() else source,
             )
-            budget = timeout_s or skill.timeout_s
+            # `--duration` counts the CONTROL LOOP only; loading the policy and
+            # opening the cameras happen before it starts and can take tens of
+            # seconds on a laptop. The old wall-clock budget covered both, so most of
+            # a 30 s skill was spent loading and the arm got only the remainder to
+            # actually do the task. Allow for startup on top.
+            duration = timeout_s or skill.timeout_s
+            budget = duration + float(setting("ROLLOUT_STARTUP_S", "45"))
             self._abort.clear()
             self._current = skill
             cmd = build_command(skill, cameras)
@@ -189,16 +216,24 @@ class SkillRunner:
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                     start_new_session=True,  # own process group, so we kill the whole uv tree
                 )
+                # Echo the rollout's own output instead of swallowing it. It prints
+                # "Building rollout context", "Rollout setup complete", health lines
+                # and any traceback -- capturing all of that made a perfectly healthy
+                # 30 s run indistinguishable from a wedged one.
+                tail: deque[str] = deque(maxlen=80)
+                reader = threading.Thread(target=_relay, args=(self._proc, tail),
+                                          daemon=True)
+                reader.start()
                 try:
-                    out, _ = self._proc.communicate(timeout=budget)
-                    rc = self._proc.returncode
-                    detail = (out or "")[-2000:]
+                    rc = self._proc.wait(timeout=budget)
                     if rc != 0:
                         stopped_by = "aborted" if self._abort.is_set() else "error"
                 except subprocess.TimeoutExpired:
                     stopped_by = "timeout"
                     self._stop(self._proc)
                     rc = self._proc.returncode
+                reader.join(timeout=3)
+                detail = "\n".join(tail)[-2000:]
             except FileNotFoundError as exc:
                 stopped_by, detail = "error", str(exc)
             finally:

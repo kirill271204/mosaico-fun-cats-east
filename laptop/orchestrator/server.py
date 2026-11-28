@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import errno
 import json
+import queue as _queue
 import secrets as _secrets
 import threading
 import traceback
@@ -28,8 +29,10 @@ from .planner import plan
 REGISTRY = load_registry()
 RUNNER = SkillRunner(REGISTRY)
 _queue_lock = threading.Lock()
-_pending: list[str] = []      # keys of the skills still to run in the current plan
+_work: "_queue.Queue[tuple]" = _queue.Queue()   # (skill, order) waiting to run
+_pending: list[str] = []      # keys queued but not started, for `status`
 _history: list[dict] = []     # finished runs in this session, newest last
+_worker: threading.Thread | None = None
 
 
 def _listing(items: list[str]) -> str:
@@ -40,23 +43,56 @@ def _listing(items: list[str]) -> str:
     return f"{', '.join(items[:-1])} and {items[-1]}"
 
 
-def _run_sequence(skills, order: str) -> None:
-    """Run a planned sequence on a worker thread, stopping at the first failure so
-    the operator can say 'try again' instead of the arm ploughing on regardless."""
-    global _pending
+def _clear_queue() -> None:
+    """Drop everything not yet started. Called on a failure and on `stop`."""
     with _queue_lock:
-        _pending = [s.key for s in skills]
-    for skill in skills:
-        result = RUNNER.run(skill, source="voice", order=order)
+        _pending.clear()
+    while True:
+        try:
+            _work.get_nowait()
+        except _queue.Empty:
+            return
+
+
+def _enqueue(skills, order: str) -> list[str]:
+    """Queue skills and make sure the single worker is draining them.
+
+    One arm means one skill at a time, but a person naturally asks for the next one
+    while the current is still finishing -- ACT keeps moving for its whole duration
+    even after the object is in the box, so "and now the tree" lands mid-run almost
+    every time. Refusing that made the operator repeat themselves; queueing lets the
+    robot answer "I will do that next" and mean it.
+    """
+    global _worker
+    with _queue_lock:
+        for skill in skills:
+            _pending.append(skill.key)
+            _work.put((skill, order))
+        queued = list(_pending)
+        if _worker is None or not _worker.is_alive():
+            _worker = threading.Thread(target=_drain, daemon=True)
+            _worker.start()
+    return queued
+
+
+def _drain() -> None:
+    """Run queued skills one at a time, stopping at the first failure so the operator
+    can say 'try again' instead of the arm ploughing on regardless."""
+    while True:
+        try:
+            skill, order = _work.get_nowait()
+        except _queue.Empty:
+            return
         with _queue_lock:
             if skill.key in _pending:
                 _pending.remove(skill.key)
+        result = RUNNER.run(skill, source="voice", order=order)
+        with _queue_lock:
             _history.append({"run_id": result.run_id, "skill": result.skill,
                              "object": result.object, "stopped_by": result.stopped_by,
                              "duration_s": result.duration_s, "spoken": result.spoken})
         if not result.ok:
-            with _queue_lock:
-                _pending = []
+            _clear_queue()
             return
 
 
@@ -106,9 +142,13 @@ def t_run_skill(body: dict) -> dict:
                                        f"{name.replace('_', ' ') or 'that'}. I can {known}."}
     if not skill.trained:
         return {"ok": False, "spoken": f"I have not been trained to {skill.spoken_name} yet."}
-    if RUNNER.busy:
-        return {"ok": False, "spoken": "I am still moving. Tell me to stop if you want to change course."}
-    threading.Thread(target=_run_sequence, args=([skill], body.get("order", "")), daemon=True).start()
+    was_busy = RUNNER.busy
+    _enqueue([skill], body.get("order", ""))
+    if was_busy:
+        current = REGISTRY.by_key(RUNNER.state()["current_skill"] or "")
+        doing = f" I am still finishing {current.spoken_name}." if current else ""
+        return {"ok": True, "queued": skill.key,
+                "spoken": f"{doing} I will {skill.spoken_name} next.".strip()}
     return {"ok": True, "started": skill.key, "spoken": skill.narration()}
 
 
@@ -122,7 +162,7 @@ def t_plan_and_run(body: dict) -> dict:
         return {"ok": False, "unmatched": p.unmatched, "spoken": p.spoken}
     if RUNNER.busy:
         return {"ok": False, "spoken": "I am still moving. Tell me to stop first."}
-    threading.Thread(target=_run_sequence, args=(p.steps, order), daemon=True).start()
+    _enqueue(p.steps, order)
     return {"ok": True, "steps": [s.key for s in p.steps], "spoken": p.spoken}
 
 
@@ -130,12 +170,15 @@ def t_status(_: dict) -> dict:
     with _queue_lock:
         pending, last = list(_pending), (_history[-1] if _history else None)
     state = RUNNER.state()
+    queued = [k.spoken_name for key in pending if (k := REGISTRY.by_key(key))]
     if state["busy"]:
         running = REGISTRY.by_key(state["current_skill"] or "")
         spoken = (f"Still working on {running.spoken_name}." if running
                   else "Still working on the current skill.")
+        if queued:
+            spoken += f" Then {_listing(queued)}."
     elif last:
-        spoken = last["spoken"] + (f" {len(pending)} steps left." if pending else "")
+        spoken = last["spoken"] + (f" Next: {_listing(queued)}." if queued else "")
     else:
         spoken = "I am idle and waiting for an instruction."
     return {"busy": state["busy"], "current": state["current_skill"],
@@ -170,14 +213,21 @@ def t_retry(body: dict) -> dict:
         return {"ok": False, "spoken": "That skill is no longer in my list."}
     if RUNNER.busy:
         return {"ok": False, "spoken": "I am still moving."}
-    threading.Thread(target=_run_sequence, args=([skill], body.get("order", "")), daemon=True).start()
+    _enqueue([skill], body.get("order", ""))
     return {"ok": True, "spoken": f"Trying {skill.spoken_name} again."}
 
 
 def t_stop(_: dict) -> dict:
+    """"Stop" has to mean stop everything, not just the step in flight -- otherwise
+    the next queued skill starts a second later and the person says it again."""
+    with _queue_lock:
+        dropped = len(_pending)
+    _clear_queue()
     stopped = RUNNER.abort()
-    return {"ok": True, "stopped": stopped,
-            "spoken": "Stopped." if stopped else "I was not moving."}
+    also = f" I have also dropped the {dropped} I had queued." if dropped else ""
+    return {"ok": True, "stopped": stopped, "dropped": dropped,
+            "spoken": ("Stopped." + also) if stopped
+                      else ("I was not moving." + also)}
 
 
 def t_self_assessment(body: dict) -> dict:

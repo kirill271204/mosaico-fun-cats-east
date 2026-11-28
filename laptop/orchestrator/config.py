@@ -95,6 +95,10 @@ class Skill:
     # Other things a person might call this object out loud. The registry key stays
     # short ("bear") because it names a policy; speech does not have to match it.
     aliases: tuple[str, ...] = ()
+    # How to say this skill out loud, when "<name> the <object>" does not read.
+    # "stack_cube" + "purple" would be spoken as "stack cube the purple"; this says
+    # "stack the purple cube on the green one" instead.
+    spoken_as: str = ""
 
     @property
     def key(self) -> str:
@@ -116,6 +120,8 @@ class Skill:
         `key` is machine-readable ("pick_and_box:bear") and reading it aloud gives
         "pick and box colon bear", so anything spoken uses this instead.
         """
+        if self.spoken_as:
+            return self.spoken_as
         words = self.name.replace("_", " ")
         return f"{words} the {self.object}" if self.object else words
 
@@ -208,6 +214,7 @@ def load_registry(path: Path | None = None) -> Registry:
                 home_first=entry.get("home_first"),
                 ends_holding=bool(entry.get("ends_holding", False)),
                 aliases=tuple(_norm(a) for a in (entry.get("aliases") or []) if _norm(a)),
+                spoken_as=str(entry.get("spoken_as", "")).strip(),
             )
         )
 

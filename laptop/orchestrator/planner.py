@@ -71,6 +71,11 @@ def plan(order: str, registry: Registry) -> Plan:
                 # "pack everything" -> every variant we have a policy for
                 if re.search(r"\b(all|everything|every|the lot)\b", text):
                     steps.extend(s for o in objs if (s := registry.find(name, o)))
+                elif len(objs) == 1 and (only := registry.find(name, objs[0])):
+                    # Only one variant exists, so "build the tower" is unambiguous.
+                    # Asking "which one? I know purple" would be a question with one
+                    # possible answer, which is just a worse way of saying yes.
+                    steps.append(only)
                 else:
                     unmatched.append(f"{word} (which one? I know {', '.join(objs)})")
             elif skill := registry.find(name):
@@ -90,11 +95,9 @@ def plan(order: str, registry: Registry) -> Plan:
         spoken = ("I did not catch which skill you want. I can "
                   f"{', '.join(registry.names()).replace('_', ' ')}.")
     elif untrained:
-        missing = ", ".join(dict.fromkeys(k.replace("_", " ").replace(":", " the ")
-                                          for k in untrained))
+        missing = ", ".join(dict.fromkeys(
+            s.spoken_name for s in steps if not s.trained))
         spoken = f"I have no trained policy for {missing} yet."
     else:
-        spoken = "Plan: " + ", then ".join(
-            s.name.replace("_", " ") + (f" the {s.object}" if s.object else "") for s in steps
-        ) + "."
+        spoken = "Plan: " + ", then ".join(s.spoken_name for s in steps) + "."
     return Plan(steps, unmatched + untrained, spoken)

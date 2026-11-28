@@ -86,17 +86,24 @@ margin = 4.0      # how far past empty_pos counts as holding something
 #
 # Raise min_blob_px if it latches onto something that is not a cube; raise
 # align_tolerance_px if a real tower is being called a row.
+# expected_cubes is 2 because the trained policy stacks one cube onto one other.
+# Raise it when a three-cube policy exists.
 [stack]
 enabled = false
 camera = "front"
-expected_cubes = 3
+expected_cubes = 2
 min_blob_px = 300
 align_tolerance_px = 60
 
+# purple and green are the pair this policy actually handles, so those two ranges
+# are the ones worth tuning with `just colours`. blue's upper hue is pulled back to
+# 118 so it cannot swallow the purple cube: the two are neighbours on the hue circle
+# and an overlap shows up as the verifier confidently reporting the wrong colour.
 [stack.colours]
 red = [[0, 120, 70, 10, 255, 255], [170, 120, 70, 179, 255, 255]]
 green = [[40, 80, 60, 85, 255, 255]]
-blue = [[95, 100, 60, 130, 255, 255]]
+blue = [[95, 100, 60, 118, 255, 255]]
+purple = [[125, 60, 50, 155, 255, 255]]
 
 # ---------------------------------------------------------------- task 1: toy packing
 # One ACT policy per figurine, because ACT has no language input: the `task` string
@@ -158,16 +165,28 @@ timeout_s = 22
 speaks = "Picking up the tree and putting it in the box."
 
 # ---------------------------------------------------------------- task 3: cube tower
-# Not trained yet. `stack_test_mx_act` exists on the cloud machine but it is 5
-# episodes at 1000 steps -- a smoke test, not a policy, so it is deliberately not
-# wired up here. Point `policy` at a real run once one exists.
+# This policy stacks ONE specific pair: the purple cube onto the green one. ACT
+# cannot read `task`, so a different pairing (or a third cube) is a different
+# policy and a different [[skill]] entry -- not a different prompt. Record and
+# train those separately; `object` is what tells them apart.
+#
+# Demos: 50 episodes, median 15.1 s, settling for good by 19.3 s at p90, so
+# timeout_s = 24 leaves room for a slow run without a long tail of extra motion.
+#
+# `spoken_as` exists because "stack cube the purple" is what the default phrasing
+# would produce, and the robot has to say this out loud.
 [[skill]]
 name = "stack_cube"
-dataset = "stack_test"
-policy = "outputs/pulled/stack_cube_act"
-task = "Stack the three cubes"
-timeout_s = 30
-speaks = "Placing a cube on the stack."
+object = "purple"
+aliases = ["purple cube", "purple block", "violet", "purple on green",
+           "purple on the green", "purple on top of the green",
+           "purple cube on the green cube"]
+spoken_as = "stack the purple cube on the green one"
+dataset = "stack_purple_on_green"
+policy = "outputs/pulled/stack_purple_on_green_act"
+task = "Stack the purple cube on top of the green cube"
+timeout_s = 24
+speaks = "Stacking the purple cube on the green one."
 
 # `ends_holding = true` for a skill that should finish WITH the object in the gripper;
 # the default (false) means the skill puts the object down somewhere.

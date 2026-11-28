@@ -111,14 +111,21 @@ def t_list_skills(_: dict) -> dict:
         return {"skills": skills, "trained": [],
                 "spoken": "I have no trained skills loaded yet."}
 
+    # Skills that carry their own phrasing are read as written; the rest group their
+    # objects under one verb ("pick and box the bear, the snowman and the tree")
+    # instead of being listed as one entry per pair.
     grouped: dict[str, list[str]] = {}
+    phrases: list[str] = []
     for s in ready:
+        if s.spoken_as:
+            phrases.append(s.spoken_as)
+            continue
         grouped.setdefault(s.name, [])
         if s.object:
             grouped[s.name].append(s.object)
-    phrases = [f"{name.replace('_', ' ')} {_listing([f'the {o}' for o in objs])}"
-               if objs else name.replace("_", " ")
-               for name, objs in grouped.items()]
+    phrases += [f"{name.replace('_', ' ')} {_listing([f'the {o}' for o in objs])}"
+                if objs else name.replace("_", " ")
+                for name, objs in grouped.items()]
     return {"skills": skills, "trained": [s.key for s in ready],
             "spoken": f"I can {_listing(phrases)}."}
 

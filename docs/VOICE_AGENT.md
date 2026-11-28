@@ -46,18 +46,21 @@ skill. That is still hundreds of full demo runs, but a tool stuck in a tight pol
 could eat it in an afternoon. If you run out, ngrok stops serving rather than charging
 you, which mid-demo is worse than a bill.
 
-## 3. Arguments: query string or JSON body, whichever is easier
+## 3. Methods and arguments: use GET with query parameters
 
-The server reads tool arguments from both, so these are the same call:
+Every tool endpoint accepts **GET and POST**, and reads arguments from the query string
+or a JSON body. These are all the same call:
 
 ```
+GET  /tool/run_skill?skill=pick_and_box&object=reindeer
 POST /tool/run_skill?skill=pick_and_box&object=reindeer
 POST /tool/run_skill      {"skill": "pick_and_box", "object": "reindeer"}
 ```
 
-Use whichever form the dashboard makes easier — ElevenLabs documents URL placeholders
-more precisely than its body-parameter schema, so query parameters are the safer default.
-A body value wins over a query value of the same name.
+**Configure the ElevenLabs tools as GET with query placeholders.** The dashboard requires
+at least one body parameter on a POST, which is awkward for the seven tools that take no
+arguments at all, and it documents URL placeholders more precisely than its body schema.
+GET sidesteps both. A body value wins over a query value of the same name.
 
 ## 4. The system prompt
 
@@ -104,7 +107,9 @@ A body value wins over a query value of the same name.
 All are `POST` to `<tunnel-url>/tool/<name>` with a JSON body. Every response has a
 `spoken` string. Set the tool timeout to 20 s; nothing here blocks on the arm.
 
-| Tool | Body | Use |
+Configure each as `GET`; `Body` below is the argument set, passed as query parameters.
+
+| Tool | Arguments | Use |
 |---|---|---|
 | `list_skills` | `{}` | what the robot can do right now, and which policies are trained |
 | `run_skill` | `{"skill": "pick_and_box", "object": "reindeer"}` | start one sub-skill. `object` omitted for `stack_cube` / `push_stack` |
@@ -127,8 +132,9 @@ Agent settings → **Add Tool** → Tool Type **Webhook**, then:
 |---|---|
 | Name | `run_skill` — must match the path, the server routes on it |
 | Description | what it does *and when to call it*: this is all the LLM has to go on |
-| Method | `POST` (every tool here is POST) |
+| Method | `GET` — avoids the dashboard's mandatory body parameter |
 | URL | `https://<your-domain>/tool/run_skill?skill={skill}&object={object}` |
+| Query parameters | the placeholders above; leave Body parameters empty |
 | Headers | `Authorization` → type **Secret** → Create New Secret → `Bearer <your VOICE_TOKEN>` |
 | Parameters | one row per placeholder, value type **LLM Prompt**, data type `string`, with a description naming the valid values |
 

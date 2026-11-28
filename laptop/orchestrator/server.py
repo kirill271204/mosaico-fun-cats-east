@@ -266,13 +266,26 @@ class Handler(BaseHTTPRequestHandler):
         return args
 
     def do_GET(self) -> None:  # noqa: N802
-        if self.path.rstrip("/") in ("/health", ""):
+        """GET is accepted on every tool as well as POST.
+
+        Not for REST tidiness -- some tool-builder UIs require at least one body
+        parameter on a POST, which is awkward for the tools that take no arguments
+        at all (list_skills, status, stop). Those can be configured as GET instead,
+        with arguments, if any, in the query string.
+        """
+        path = urlsplit(self.path).path.rstrip("/")
+        if path in ("/health", ""):
             return self._send(200, {"ok": True, "tools": sorted(TOOLS)})
-        if self.path.rstrip("/") == "/state":
+        if path == "/state":
             return self._send(200, RUNNER.state())
+        if path.startswith("/tool/"):
+            return self._dispatch()
         self._send(404, {"error": "unknown path", "tools": sorted(TOOLS)})
 
     def do_POST(self) -> None:  # noqa: N802
+        self._dispatch()
+
+    def _dispatch(self) -> None:
         if not self._authorised():
             return self._send(401, {"error": "bad or missing bearer token"})
         tool = urlsplit(self.path).path.rstrip("/").removeprefix("/tool/")

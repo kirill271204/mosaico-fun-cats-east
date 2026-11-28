@@ -35,6 +35,25 @@ Now the remaining work is adding registry entries, not building anything.
 | 2 | Cube tower | 20 | Stacking is two "place cube on top" moves, so one well-trained skill covers both. The push is 6 points for a very short, easy skill. Best return per hour on the list. Also the only task the robot can verify by camera, so ask the judge for a colour order and check your own work. |
 | 3 | Shape rack | 15 | Five precise peg insertions in a row is the hardest thing here for an SO-101 with ACT and a day of demos. **Ask the judges whether 3 of 5 shapes earns partial credit.** If not, give this the least time. |
 
+## Recording per-object policies (the figurines)
+
+Selecting the policy by voice picks **which weights run**. It does not pick which object
+the arm reaches for — the policy still faces a table with all three figurines on it. That
+part is decided entirely by how the demos were recorded.
+
+- **Record every per-object dataset with all three figurines on the table**, always going
+  for the target one. Recorded with only the reindeer present, `box_reindeer` learns "grab
+  the object", not "grab the reindeer", and at demo time it takes whatever is nearest.
+- **Randomise all three positions independently, every episode.** ACT has no bias toward
+  object identity; it latches onto whatever predicts the action best. If the reindeer sits
+  left-of-centre in most of its demos, the policy learns "reach left" and will never tell
+  you so. Identity has to be the *only* cue that survives.
+- **Test this cheaply before committing to it.** Record ~15 reindeer demos with distractors,
+  train 5k steps, and watch where the arm goes when the reindeer is somewhere unusual. About
+  90 minutes, and it tells you whether to spend 150 episodes on this plan. If it reaches for
+  the nearest object instead of the right one, you need either far more data or the
+  perception + scripted pre-reach route in [ARCHITECTURE.md](ARCHITECTURE.md).
+
 ## Recording demos
 
 - **Tune the cube colours under the judging lights**: `just colours`, then adjust

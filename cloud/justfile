@@ -18,6 +18,8 @@ _api_key := env("MOSAICO_API_KEY", "")
 # the mosaico CLI reads its server address from here
 export MOSAICO_DAEMON_URL := mosaico_host + ":" + mosaico_port
 device := env("DEVICE", "cuda")
+smolvla_rename := env("SMOLVLA_RENAME", '{"observation.images.front": "observation.images.camera1", "observation.images.wrist": "observation.images.camera2"}')
+smolvla_batch := env("SMOLVLA_BATCH", "64")
 _conn := "--host " + mosaico_host + " --port " + mosaico_port
 # LeRobot wants a dataset id; "local/<name>" is just a label, the data lives in data/<name>
 _repo := "--dataset.repo_id=local/"
@@ -50,6 +52,10 @@ extract name +filters:
     test -n "$names" || (echo "No sequence matches: $*" && exit 1); \
     mosaicolabs.lerobot_extractor $names --lerobot-path outputs --name "{{ name }}" {{ _conn }}
 
+# pull every team's datasets out of Mosaico into outputs/pool_<TEAM>_<dataset>, polling until Ctrl+C (read only; index in outputs/pool_index.md): just harvest [--once] [--skip-team X]
+harvest *args:
+    uv run python scripts/harvest.py --host {{ mosaico_host }} --port {{ mosaico_port }} "$@"
+
 # train a policy on outputs/<name>, saved in outputs/train/<name>_<policy>: just train pick act 20000
 train name policy="act" steps="20000" *args="":
     env -u LD_LIBRARY_PATH \
@@ -62,6 +68,17 @@ train name policy="act" steps="20000" *args="":
         # --dataset.root="outputs/{{ name }}" \
         # --dataset.streaming=true \
         
+# fine-tune the pretrained SmolVLA (lerobot/smolvla_base) on outputs/<name>, saved in outputs/train/<name>_smolvla: just finetune pick 20000
+# smolvla_base names its cameras camera1/2/3: SMOLVLA_RENAME in .env maps our camera names onto them
+finetune name steps="20000" *args="":
+    env -u LD_LIBRARY_PATH \
+    uv run lerobot-train {{ _repo }}{{ name }} --dataset.root="outputs/{{ name }}" \
+        --policy.path=lerobot/smolvla_base --policy.device={{ device }} --policy.push_to_hub=false \
+        --rename_map={{ quote(smolvla_rename) }} \
+        --steps={{ steps }} --batch_size={{ smolvla_batch }} --output_dir=outputs/train/{{ name }}_smolvla \
+        --trackio.enable=true --trackio.project={{ _project }} \
+        --trackio.run_name={{ name }}_smolvla {{ args }}
+
 # serve the trackio dashboard of `just train` runs on port 7860 (view it from the laptop with `just dashboard`)
 dashboard:
     uv run trackio show --project {{ _project }}

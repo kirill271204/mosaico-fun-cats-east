@@ -209,6 +209,7 @@ one at a time, and the robot answers questions about its own reliability from it
 journal and from Mosaico.
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — how the pieces fit, and the known limits
+- [docs/CODE_TOUR.md](docs/CODE_TOUR.md) — one spoken sentence traced to a motor command, then file by file: read this before changing the orchestrator
 - [docs/VOICE_AGENT.md](docs/VOICE_AGENT.md) — wiring the ElevenLabs agent, tool by tool
 - [docs/PLAYBOOK.md](docs/PLAYBOOK.md) — what to build in what order, and how to record
 

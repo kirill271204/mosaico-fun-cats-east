@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import errno
 import json
+import secrets as _secrets
 import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -240,10 +241,20 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _authorised(self) -> bool:
+        """Accept `Authorization: Bearer <token>` or the bare `<token>`.
+
+        Tool-builder UIs differ on whether their "secret" field is the whole header
+        value or just the credential, and the resulting 401 looks identical to a
+        wrong token. Both forms carry the same shared secret, so accepting either
+        costs nothing and removes a config mistake that is invisible from the
+        dashboard side. Compared in constant time.
+        """
         token = setting("VOICE_TOKEN")
         if not token:
             return True
-        return self.headers.get("Authorization", "") == f"Bearer {token}"
+        sent = self.headers.get("Authorization", "").strip()
+        offered = sent.removeprefix("Bearer").removeprefix("bearer").strip() or sent
+        return _secrets.compare_digest(offered, token)
 
     def _args(self) -> dict:
         """Tool arguments, from the query string and the JSON body alike.

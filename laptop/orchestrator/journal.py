@@ -17,9 +17,13 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .config import LAPTOP_DIR
+from .config import LAPTOP_DIR, rehearsal
 
-JOURNAL = Path(os.environ.get("JOURNAL_PATH") or LAPTOP_DIR / "outputs" / "journal" / "rollouts.jsonl")
+# Rehearsal runs go to their own file. Mixing invented runs into the real success
+# rates would make the robot's spoken self-assessment a lie, which is the one thing
+# this whole design is built not to do.
+_NAME = "rollouts-rehearsal.jsonl" if rehearsal() else "rollouts.jsonl"
+JOURNAL = Path(os.environ.get("JOURNAL_PATH") or LAPTOP_DIR / "outputs" / "journal" / _NAME)
 OUTCOMES = ("success", "failure", "aborted", "timeout", "error", "unknown")
 SENSORS = ("gripper", "camera")   # graded_by values that mean "measured, not asserted"
 _lock = threading.Lock()

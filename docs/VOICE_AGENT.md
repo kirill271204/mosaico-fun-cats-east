@@ -176,7 +176,23 @@ autonomous, while touching the arm does not. **Ask the judges to confirm this re
 before you build the demo around it.** If they disagree, you still have the same system —
 you just stop using `retry` mid-trial.
 
-## 7. Rehearse this script
+## 7. Rehearse before any policy exists
+
+```bash
+just rehearse          # instead of just voice-server
+```
+
+Every skill reports as trained and "runs" as a timed pause of roughly its real
+duration. The arm is never touched. That lets you rehearse the whole conversation —
+chained ordering, grading, retry, stop, spoken success rates — while the demos are
+still being recorded, which is where most of the interaction-quality marks live.
+
+Rehearsal runs are written to `outputs/journal/rollouts-rehearsal.jsonl`, never to the
+real journal, and every response carries `"rehearsal": true`. Invented runs must never
+be able to turn into a success rate the robot states out loud. The startup banner is
+deliberately loud: **restart without it before demonstrating anything.**
+
+## 8. Rehearse this script
 
 1. "What can you do?" → `list_skills`. Establishes the skill vocabulary out loud.
 2. "Pack the reindeer, the snowman and Santa." → three chained `run_skill` calls.

@@ -21,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 from . import bridge, grasp, homing, journal, vision
-from .config import load_registry, setting
+from .config import load_registry, rehearsal, setting
 from .executor import SkillRunner
 from .planner import plan
 
@@ -233,6 +233,10 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "so101-voice/1.0"
 
     def _send(self, code: int, payload: dict) -> None:
+        # Mark every rehearsal response, so a transcript or a log can never be read
+        # as evidence the arm did something.
+        if rehearsal() and isinstance(payload, dict):
+            payload = {**payload, "rehearsal": True}
         body = json.dumps(payload).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
@@ -341,6 +345,13 @@ def main() -> None:
               f"it will not have picked up a VOICE_TOKEN you set since.")
         raise SystemExit(1) from None
 
+    if rehearsal():
+        print("[voice] " + "=" * 64)
+        print("[voice] REHEARSAL MODE: the arm will NOT move. Every skill pretends to")
+        print("[voice] succeed after a pause. Runs are logged to")
+        print("[voice] outputs/journal/rollouts-rehearsal.jsonl and are NOT real results.")
+        print("[voice] Restart without REHEARSAL=1 before demonstrating anything.")
+        print("[voice] " + "=" * 64)
     print(f"[voice] {len(REGISTRY.skills)} skills registered, {len(ready)} trained: "
           f"{', '.join(ready) or 'none'}")
     print(f"[voice] listening on http://{host}:{port}  tools: {', '.join(sorted(TOOLS))}")

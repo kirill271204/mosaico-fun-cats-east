@@ -24,7 +24,7 @@ import time
 from dataclasses import dataclass
 
 from . import grasp, homing, journal
-from .config import LAPTOP_DIR, Registry, Skill, load_registry, setting
+from .config import LAPTOP_DIR, Registry, Skill, load_registry, rehearsal, setting
 
 
 @dataclass
@@ -61,6 +61,10 @@ def resolve_cameras() -> str:
 
 
 def build_command(skill: Skill, cameras: str) -> list[str]:
+    if rehearsal():
+        # Spend roughly as long as the real skill would, so the conversation's
+        # pacing in rehearsal matches the pacing on the day.
+        return ["python3", "-c", f"import time; time.sleep({min(skill.timeout_s, 8.0)})"]
     # ROLLOUT_CMD lets you point this at a stub script to test the voice stack with
     # no arm attached, and at a different runner if lerobot-rollout is replaced.
     return [
@@ -119,14 +123,14 @@ class SkillRunner:
                               "Tell me to stop first.", "runner busy")
         with self._lock:
             try:
-                cameras = resolve_cameras()
+                cameras = "" if rehearsal() else resolve_cameras()
             except RuntimeError as exc:
                 return self._fail(skill, "error",
                                   "I cannot see: one of my cameras is not connected.", str(exc))
 
             # Scripted move to a fixed pose, so this skill starts from the state
             # its demos were recorded from instead of wherever the last one stopped.
-            if self.registry.homes_before(skill):
+            if self.registry.homes_before(skill) and not rehearsal():
                 home = homing.go_home(self.registry.home)
                 print(f"[executor] home: reached={home.reached} steps={home.steps} "
                       f"{home.duration_s}s worst={home.worst_joint} {home.worst_error}"
@@ -139,7 +143,8 @@ class SkillRunner:
 
             rec = journal.Rollout(
                 skill=skill.name, object=skill.object, policy=skill.policy,
-                dataset=skill.dataset, task=skill.task, source=source, order=order,
+                dataset=skill.dataset, task=skill.task, order=order,
+                source="rehearsal" if rehearsal() else source,
             )
             budget = timeout_s or skill.timeout_s
             self._abort.clear()
@@ -189,7 +194,7 @@ class SkillRunner:
             # Ask the gripper what actually happened. Only a failure it can see gets
             # graded automatically -- see grasp.py for why "empty" is not proof of
             # success. A human `mark` later still overrides this.
-            if stopped_by in ("finished", "timeout"):
+            if stopped_by in ("finished", "timeout") and not rehearsal():
                 g = grasp.check(self.registry.grasp)
                 rec.gripper_pos = g.value
                 print(f"[executor] grasp: {g.verdict} ({g.detail})", flush=True)

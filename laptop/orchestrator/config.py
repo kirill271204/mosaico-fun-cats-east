@@ -83,7 +83,7 @@ class Skill:
 
     @property
     def trained(self) -> bool:
-        return self.policy_path.is_dir()
+        return rehearsal() or self.policy_path.is_dir()
 
     def narration(self) -> str:
         return self.speaks or f"Running {self.name.replace('_', ' ')}."
@@ -200,3 +200,16 @@ def _env_file() -> dict[str, str]:
 def setting(key: str, default: str = "") -> str:
     """Process env wins over laptop/.env, which wins over the default."""
     return os.environ.get(key) or _env_file().get(key) or default
+
+
+def rehearsal() -> bool:
+    """Rehearsal mode: every skill counts as trained and "runs" as a timed no-op.
+
+    It exists so the voice half can be rehearsed end to end -- ordering, grading,
+    retry, stop, success rates -- before any policy exists, which is most of the
+    interaction quality a demo is judged on.
+
+    It never touches the arm and it writes to a separate journal, so a rehearsal can
+    never be mistaken for a measured result. See `just rehearse`.
+    """
+    return setting("REHEARSAL", "").strip().lower() in ("1", "true", "yes", "on")

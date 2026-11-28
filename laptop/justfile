@@ -95,6 +95,12 @@ _check-parquet dir:
 voice-server:
     uv run python -m orchestrator.server
 
+# Runs go to a separate journal and never count as real results.
+
+# rehearse the conversation with no arm and no trained policy (every skill is a no-op)
+rehearse:
+    REHEARSAL=1 uv run python -m orchestrator.server
+
 # which sub-skills are registered, and which have a trained policy
 skills:
     uv run python -m orchestrator.cli skills

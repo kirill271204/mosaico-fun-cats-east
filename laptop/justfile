@@ -9,10 +9,14 @@ export HF_HUB_OFFLINE := "1"
 
 cloud := env("CLOUD_HOST", "hackathon")
 cloud_dir := env("CLOUD_DIR", "hackathon-physical-education-vol1/cloud")
-cameras := env("CAMERAS", "{ front: {type: opencv, index_or_path: 0, width: 640, height: 480, fps: 30} }")
-_robot := "--robot.type=so101_follower --robot.port=" + env("FOLLOWER_PORT", "/dev/ttyACM0") + " --robot.id=" + env("FOLLOWER_ID", "follower")
+# max_relative_target caps how far (degrees) any follower joint may move in one control step, so a sudden
+# target jump (e.g. wrist_roll crossing its ±180° seam) becomes a smooth move instead of a current spike
+# that browns out the motor bus.
+_robot := "--robot.type=so101_follower --robot.port=" + env("FOLLOWER_PORT", "/dev/ttyACM0") + " --robot.id=" + env("FOLLOWER_ID", "follower") + " --robot.max_relative_target=" + env("MAX_RELATIVE_TARGET", "10")
 _teleop := "--teleop.type=so101_leader --teleop.port=" + env("LEADER_PORT", "/dev/ttyACM1") + " --teleop.id=" + env("LEADER_ID", "leader")
-_cams := "--robot.cameras=" + quote(cameras)
+# cameras are looked up by name at run time (macOS renumbers them on every USB re-enumeration);
+# set CAMERAS in .env to override. See scripts/resolve-cameras.sh.
+_cams := '--robot.cameras="$(scripts/resolve-cameras.sh)"'
 # LeRobot wants a dataset id; "local/<name>" is just a label, the data lives in data/<name>
 _repo := "--dataset.repo_id=local/"
 

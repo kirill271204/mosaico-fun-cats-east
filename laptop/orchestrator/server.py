@@ -16,6 +16,7 @@ import json
 import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
 from . import bridge, grasp, homing, journal, vision
 from .config import load_registry, setting
@@ -243,6 +244,26 @@ class Handler(BaseHTTPRequestHandler):
             return True
         return self.headers.get("Authorization", "") == f"Bearer {token}"
 
+    def _args(self) -> dict:
+        """Tool arguments, from the query string and the JSON body alike.
+
+        ElevenLabs can put a tool's parameters in either place, and its docs pin down
+        the URL/query form more precisely than the body-schema form, so accept both:
+        `?skill=stack_cube` and `{"skill": "stack_cube"}` are the same call. Every
+        handler coerces its own types, so query strings arriving as text is fine.
+        The body wins on a conflict, being the more explicit of the two.
+        """
+        args: dict = {}
+        for key, values in parse_qs(urlsplit(self.path).query).items():
+            args[key] = values[0] if len(values) == 1 else values
+        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if raw:
+            body = json.loads(raw)
+            if not isinstance(body, dict):
+                raise ValueError("body must be a JSON object")
+            args.update(body)
+        return args
+
     def do_GET(self) -> None:  # noqa: N802
         if self.path.rstrip("/") in ("/health", ""):
             return self._send(200, {"ok": True, "tools": sorted(TOOLS)})
@@ -253,17 +274,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         if not self._authorised():
             return self._send(401, {"error": "bad or missing bearer token"})
-        tool = self.path.rstrip("/").removeprefix("/tool/")
+        tool = urlsplit(self.path).path.rstrip("/").removeprefix("/tool/")
         handler = TOOLS.get(tool)
         if handler is None:
             return self._send(404, {"error": f"no tool {tool!r}", "tools": sorted(TOOLS)})
         try:
-            raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-            body = json.loads(raw) if raw else {}
-            if not isinstance(body, dict):
-                raise ValueError("body must be a JSON object")
+            body = self._args()
         except (ValueError, json.JSONDecodeError) as exc:
-            return self._send(400, {"error": f"bad JSON body: {exc}"})
+            return self._send(400, {"error": f"bad arguments: {exc}"})
         try:
             self._send(200, handler(body))
         except Exception as exc:  # a crash here must not kill the conversation

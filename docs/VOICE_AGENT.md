@@ -1,25 +1,51 @@
 # Wiring the ElevenLabs agent
 
-## 1. Start the server and expose it
+## 1. Start the server and check it locally
 
 ```bash
 cd laptop
 just voice-server                                  # http://localhost:8787
-cloudflared tunnel --url http://localhost:8787     # in another terminal, gives an https URL
 ```
 
-Set `VOICE_TOKEN` in `laptop/.env` to a random string and add
-`Authorization: Bearer <token>` as a header on every tool in the ElevenLabs dashboard.
-With the tunnel open and no token, anyone with the URL can move the arm.
-
-Check it answers before touching the dashboard:
+Prove it answers before anything else. If these two fail, nothing in the dashboard
+will work:
 
 ```bash
 curl -s localhost:8787/health
-curl -s -X POST localhost:8787/tool/list_skills -d '{}' | python3 -m json.tool
+curl -s -X POST localhost:8787/tool/list_skills | python3 -m json.tool
+curl -s -X POST "localhost:8787/tool/run_skill?skill=stack_cube" | python3 -m json.tool
 ```
 
-## 2. The system prompt
+Set `VOICE_TOKEN` in `laptop/.env` to a random string first. With a tunnel open and no
+token, anyone who finds the URL can move the arm.
+
+## 2. Expose it on a URL that does not change
+
+```bash
+ngrok http 8787 --url https://<your-static-domain>.ngrok-free.dev
+```
+
+Use a **static** domain, not a throwaway one. ngrok's free tier includes one
+auto-assigned static domain — check the Domains page of your dashboard for yours.
+This matters more than it sounds: each ElevenLabs tool stores its own full URL, so a
+tunnel that comes back on a new address means re-editing every tool by hand, mid-event.
+`cloudflared tunnel --url http://localhost:8787` works too but hands you a new hostname
+on every restart.
+
+## 3. Arguments: query string or JSON body, whichever is easier
+
+The server reads tool arguments from both, so these are the same call:
+
+```
+POST /tool/run_skill?skill=pick_and_box&object=reindeer
+POST /tool/run_skill      {"skill": "pick_and_box", "object": "reindeer"}
+```
+
+Use whichever form the dashboard makes easier — ElevenLabs documents URL placeholders
+more precisely than its body-parameter schema, so query parameters are the safer default.
+A body value wins over a query value of the same name.
+
+## 4. The system prompt
 
 > You control an SO-101 robot arm. You can only move it through your tools; you have no
 > other way to act.
@@ -59,7 +85,7 @@ curl -s -X POST localhost:8787/tool/list_skills -d '{}' | python3 -m json.tool
 > If a skill reports that it could not reach its home position, do not start another skill.
 > Say so and ask the person to check whether anything is blocking the arm.
 
-## 3. The tools
+## 5. The tools
 
 All are `POST` to `<tunnel-url>/tool/<name>` with a JSON body. Every response has a
 `spoken` string. Set the tool timeout to 20 s; nothing here blocks on the arm.
@@ -79,6 +105,36 @@ All are `POST` to `<tunnel-url>/tool/<name>` with a JSON body. Every response ha
 | `data_report` | `{}` | episode counts in Mosaico, ours and every team's (~2 s, goes via ssh) |
 | `plan_and_run` | `{"order": "pack the reindeer and Santa"}` | keyword planner. **Do not give this to the agent** — chaining `run_skill` generalises far better. It exists for typed testing |
 
+### Adding one in the dashboard
+
+Agent settings → **Add Tool** → Tool Type **Webhook**, then:
+
+| Field | Value |
+|---|---|
+| Name | `run_skill` — must match the path, the server routes on it |
+| Description | what it does *and when to call it*: this is all the LLM has to go on |
+| Method | `POST` (every tool here is POST) |
+| URL | `https://<your-domain>/tool/run_skill?skill={skill}&object={object}` |
+| Headers | `Authorization` → type **Secret** → Create New Secret → `Bearer <your VOICE_TOKEN>` |
+| Parameters | one row per placeholder, value type **LLM Prompt**, data type `string`, with a description naming the valid values |
+
+Start with `list_skills` and `status` alone. They are read-only, so you can get the
+agent talking to the server without the arm moving. Add `run_skill` only once those
+two work, and keep the arm unplugged for its first call — an untrained skill returns a
+spoken refusal, which is a safe end-to-end test of the whole path.
+
+Two things the ElevenLabs docs do not state, so check them in the UI: the tool response
+timeout (set it generously if offered, though nothing here blocks on the arm) and any
+cap on tools per agent. If there is a cap, drop `plan_and_run` and `grasp_check` first.
+
+For eleven tools, the CLI is faster than eleven dashboard forms:
+
+```bash
+elevenlabs tools add "run_skill" --type webhook --config-path ./tool_configs/run_skill.json
+# then add each returned tool id to conversation_config.agent.prompt.tool_ids
+elevenlabs agents push --agent "<agent-name>"
+```
+
 ### Example parameter schema (`run_skill`)
 
 ```json
@@ -92,7 +148,7 @@ All are `POST` to `<tunnel-url>/tool/<name>` with a JSON body. Every response ha
 }
 ```
 
-## 4. Voice-driven recovery counts as autonomy — confirm it
+## 6. Voice-driven recovery counts as autonomy — confirm it
 
 The rules say voice interaction that is part of your design is not an intervention. So
 "that's the wrong one, put it back" and "try again" by voice should keep a trial
@@ -100,7 +156,7 @@ autonomous, while touching the arm does not. **Ask the judges to confirm this re
 before you build the demo around it.** If they disagree, you still have the same system —
 you just stop using `retry` mid-trial.
 
-## 5. Rehearse this script
+## 7. Rehearse this script
 
 1. "What can you do?" → `list_skills`. Establishes the skill vocabulary out loud.
 2. "Pack the reindeer, the snowman and Santa." → three chained `run_skill` calls.

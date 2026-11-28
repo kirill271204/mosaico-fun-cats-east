@@ -49,7 +49,8 @@ Regole dei giudici da ricordare:
 - Ogni task si prova **3 volte**, con gli oggetti disposti a caso dai giudici.
 - **Qualsiasi tocco conta come intervento umano.** Dare l'istruzione a voce *non* conta.
   Fermare il robot per sicurezza chiude la prova.
-- La **scatola non viene spostata** (confermato dal mentor).
+- **La scatola del Task 1 può essere messa ovunque** nell'area raggiungibile, quindi nelle
+  dimostrazioni ne variamo la posizione (vedi la zona scatola nei §5 e §7.1).
 - Il mentor vuole anche che nel Task 1 il robot sappia **prendere un oggetto preciso** quando
   glielo si chiede, non solo "impacchettarli tutti e tre".
 
@@ -141,8 +142,12 @@ braccio è il nostro collo di bottiglia.
 ## 5. Regole d'oro alla postazione (prima di toccare qualsiasi cosa)
 
 1. **La telecamera frontale non si sposta più.** Fissatela all'asta e segnate con lo scotch la
-   base dell'asta e la posizione della scatola. Uno spostamento anche piccolo dopo aver
-   registrato fa smettere di funzionare tutte le policy ACT.
+   base dell'asta. Uno spostamento anche piccolo dopo aver registrato fa smettere di funzionare
+   tutte le policy ACT.
+   - **Zona scatola:** la scatola può spostarsi, quindi segnate con lo scotch **l'area in cui può
+     stare**. Deve essere dentro l'inquadratura della telecamera frontale e raggiungibile dal
+     braccio, ampia quanto potrebbero usarla i giudici. Numerate 5 punti al suo interno (angoli +
+     centro) e alternateli durante le dimostrazioni.
 2. **Cavi fuori dall'area di lavoro**, fissati con lo scotch. Finiscono nelle immagini e si
    impigliano nella pinza.
 3. **Non ricalibrare mai i bracci** dopo aver iniziato a registrare. La calibrazione è salvata in
@@ -209,9 +214,9 @@ impostata è solo un massimo.
 
 | Dataset | Frase del task (salvata nei dati) | Dimostrazioni | Note |
 |---|---|---|---|
-| `t1_tree` | `Put the Christmas tree in the box` | 50 | posizione e orientamento a caso, 1–3 figurine sul tavolo |
-| `t1_bear` | `Put the polar bear in the box` | 60 | somiglia al pupazzo, quindi più dimostrazioni |
-| `t1_snowman` | `Put the snowman in the box` | 60 | idem |
+| `t1_tree` | `Put the Christmas tree in the box` | 60 | posizione e orientamento a caso, 1–3 figurine sul tavolo, **scatola su uno dei 5 punti** |
+| `t1_bear` | `Put the polar bear in the box` | 70 | somiglia al pupazzo, quindi più dimostrazioni |
+| `t1_snowman` | `Put the snowman in the box` | 70 | idem |
 | `t3_s1_purple_on_green` | `Put the purple cube on the green cube` | 40 | coppia predefinita, la nostra rete di sicurezza. Cubi sparsi a caso |
 | `t3_s1_<sopra>_on_<sotto>` ×5 | `Put the <sopra> cube on the <sotto> cube` | 20 ciascuna | le altre 5 coppie ordinate |
 | `t3_s2_last` | `Put the last cube on the tower` | 50 | parte da una torre da 2 qualsiasi: registratela subito dopo ogni dimostrazione della fase 1. Coprite tutti i colori |
@@ -220,11 +225,18 @@ impostata è solo un massimo.
 
 ```bash
 just record t1_bear "Put the polar bear in the box" 60 --dataset.episode_time_s=25 --dataset.reset_time_s=15
-# per aggiungere episodi dopo (per esempio con la luce della sera): stesso comando + --resume=true
+# per aggiungere episodi dopo (per esempio con la luce della sera): stesso comando + --resume=true; il numero allora vuol dire "quanti IN PIÙ"
 ```
 
+- **Tasti su macOS:** se l'app del terminale non ha il permesso di Accessibilità, le frecce
+  vengono lette dal terminale, quindi **cliccate di nuovo sulla finestra del terminale** dopo che
+  si apre il visualizzatore delle telecamere.
+
 - Nelle dimostrazioni variate **posizione e rotazione** degli oggetti, **quali altri oggetti ci
-  sono sul tavolo** e la **luce**. Non variate né la scatola né la telecamera.
+  sono sul tavolo**, il **punto della scatola** (alternate i 5 punti, va bene anche una piccola
+  rotazione) e la **luce**. La telecamera non si tocca mai. Con la scatola che si sposta servono
+  circa 10 dimostrazioni in più per figurina: la policy deve imparare a cercare la scatola, non a
+  ricordarsi dove sta.
 - Distribuite bene le variazioni. Ogni blocco di 10 dimostrazioni deve coprire tutto il tavolo,
   non un angolo alla volta.
 - L'Ingegnere lancia `just upload <nome>` e `just push <nome>` **dopo ogni dataset**, senza
@@ -446,7 +458,8 @@ IT/EN/**RU**.
 
 | Rischio | Contromisura |
 |---|---|
-| Telecamera o scatola spostate dopo aver registrato | Segni con lo scotch, regola d'oro 1 |
+| Telecamera spostata dopo aver registrato | Segni con lo scotch, regola d'oro 1 |
+| I giudici mettono la scatola fuori dalla nostra zona | Zona ampia. Il controllo Gemini si accorge di un rilascio mancato e fa riprovare. Chiedete al mentor quanto può spostarsi la scatola |
 | Orso e pupazzo confusi | Più dimostrazioni, verifica dalla telecamera, nuovo tentativo |
 | Il rumore della sala rovina la voce | Microfono vicino, prove nella sala, piano B con tasto per parlare |
 | La luce della sera è diversa da quella delle dimostrazioni | Un terzo delle dimostrazioni registrate con la luce della sera |

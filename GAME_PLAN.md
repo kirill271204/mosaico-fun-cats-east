@@ -49,7 +49,8 @@ Judges' rules to remember:
 - Every task is run **3 times**, set up at random by the judges.
 - **Any touch counts as an intervention.** Giving the voice instruction does *not* count.
   Stopping for safety ends the trial.
-- The **box stays put** (confirmed by our mentor).
+- **The Task 1 box may be placed anywhere** in the reachable area, so we vary its position in
+  the demos (see the box zone in §5 and §7.1).
 - The mentor also wants Task 1 to handle **"pick this specific one"**, not only "pack all three".
 
 ---
@@ -137,8 +138,11 @@ arm is our bottleneck.
 
 ## 5. Golden rules at the station (read before touching anything)
 
-1. **The front camera never moves again.** Fix it to the pole and mark the base of the pole and
-   the box position with tape. A small shift after recording breaks every ACT policy.
+1. **The front camera never moves again.** Fix it to the pole and mark the base of the pole with
+   tape. A small shift after recording breaks every ACT policy.
+   - **Box zone:** the box may move, so mark with tape the **area where it may stand**. It must be
+     inside the front camera view and within the arm's reach, as wide as the judges could
+     plausibly use. Number 5 spots in it (corners + centre) and rotate through them during demos.
 2. **Cables off the work area**, taped down. They show up in the images and catch the gripper.
 3. **Never recalibrate the arms** once recording has started. The calibration lives in
    `laptop/calibration/` and changing it makes the data inconsistent.
@@ -200,9 +204,9 @@ maximum.
 
 | Dataset | Task sentence (saved in the data) | Demos | Notes |
 |---|---|---|---|
-| `t1_tree` | `Put the Christmas tree in the box` | 50 | random position and orientation, 1–3 figurines on the table |
-| `t1_bear` | `Put the polar bear in the box` | 60 | looks like the snowman, so more demos |
-| `t1_snowman` | `Put the snowman in the box` | 60 | same |
+| `t1_tree` | `Put the Christmas tree in the box` | 60 | random position and orientation, 1–3 figurines on the table, **box on one of the 5 spots** |
+| `t1_bear` | `Put the polar bear in the box` | 70 | looks like the snowman, so more demos |
+| `t1_snowman` | `Put the snowman in the box` | 70 | same |
 | `t3_s1_purple_on_green` | `Put the purple cube on the green cube` | 40 | default pair, our safety net. Cubes scattered at random |
 | `t3_s1_<top>_on_<bottom>` ×5 | `Put the <top> cube on the <bottom> cube` | 20 each | the other 5 ordered pairs |
 | `t3_s2_last` | `Put the last cube on the tower` | 50 | starts from any 2-stack: record it right after each stage-1 demo. Cover all colours |
@@ -211,11 +215,16 @@ maximum.
 
 ```bash
 just record t1_bear "Put the polar bear in the box" 60 --dataset.episode_time_s=25 --dataset.reset_time_s=15
-# to add episodes later (e.g. evening light): same command + --resume=true
+# to add episodes later (e.g. evening light): same command + --resume=true; the number then means "this many MORE"
 ```
 
+- **macOS keys:** unless the terminal app has the Accessibility permission, the arrow keys are
+  read from the terminal, so **click back on the terminal window** after the camera viewer opens.
+
 - In the demos, vary the **position and rotation** of the objects, **which other objects are on
-  the table**, and the **light**. Don't vary the box or the camera.
+  the table**, the **box spot** (cycle through the 5 spots, a small rotation is fine too), and
+  the **light**. Never vary the camera. A moving box is why T1 needs about 10 more demos per
+  figurine: the policy has to learn to look for the box, not remember where it is.
 - Spread the variation evenly. Each batch of 10 demos should cover the whole table, not one
   corner at a time.
 - The Engineer runs `just upload <name>` and `just push <name>` **after each dataset**, and
@@ -433,7 +442,8 @@ IT/EN/**RU**.
 
 | Risk | Mitigation |
 |---|---|
-| Camera or box moved after recording | Tape marks, golden rule 1 |
+| Camera moved after recording | Tape marks, golden rule 1 |
+| Judges put the box outside our box zone | Make the zone generous. The Gemini check spots a missed drop and retries. Ask the mentor how far the box can move |
 | Bear and snowman confused | More demos, camera check, retry |
 | Room noise breaks the voice | Close mic, test in the room, push-to-talk as plan B |
 | Evening light differs from the demos | A third of the demos recorded under evening light |

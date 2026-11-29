@@ -25,6 +25,7 @@ from . import bridge, grasp, homing, journal, vision
 from .config import load_registry, rehearsal, setting
 from .executor import SkillRunner
 from .planner import plan
+from .speech import count as _count, listing as _listing, said as _said
 
 REGISTRY = load_registry()
 RUNNER = SkillRunner(REGISTRY)
@@ -33,14 +34,6 @@ _work: "_queue.Queue[tuple]" = _queue.Queue()   # (skill, order) waiting to run
 _pending: list[str] = []      # keys queued but not started, for `status`
 _history: list[dict] = []     # finished runs in this session, newest last
 _worker: threading.Thread | None = None
-
-
-def _listing(items: list[str]) -> str:
-    """"a", "a and b", "a, b or c" -- spoken lists, not comma salad."""
-    items = list(dict.fromkeys(items))
-    if len(items) <= 1:
-        return items[0] if items else "nothing"
-    return f"{', '.join(items[:-1])} and {items[-1]}"
 
 
 def _clear_queue() -> None:
@@ -100,34 +93,47 @@ def _drain() -> None:
 def t_list_skills(_: dict) -> dict:
     """What the robot can do right now -- only skills with a policy on disk.
 
-    The spoken form groups objects under their skill ("pick and box the bear, the
-    snowman and the tree") rather than listing every (skill, object) pair, which at
-    seven entries is a mouthful nobody follows when it is read aloud.
+    Ten skills read aloud is a mouthful nobody follows, so the spoken sentence is
+    deliberately shorter than the data:
+
+      * sequences come first, because they are what a person actually asks for --
+        "build the tower", not "put the purple cube down, then the green one on it,
+        then square it up";
+      * a skill that only ever appears inside a sequence is left out of the spoken
+        list but stays in `skills`, so the agent can still run one step on request;
+      * the rest group their objects under one verb.
     """
     skills = [{"name": s.name, "object": s.object, "trained": s.trained,
                "timeout_s": s.timeout_s} for s in REGISTRY.skills]
+    sequences = [{"name": q.name, "steps": list(q.steps),
+                  "ready": all(s.trained for s in REGISTRY.steps_for(q))}
+                 for q in REGISTRY.sequences]
     ready = [s for s in REGISTRY.skills if s.trained]
     if not ready:
-        return {"skills": skills, "trained": [],
+        return {"skills": skills, "sequences": sequences, "trained": [],
                 "spoken": "I have no trained skills loaded yet."}
 
-    # Skills that carry their own phrasing are read as written; the rest group their
-    # objects under one verb ("pick and box the bear, the snowman and the tree")
-    # instead of being listed as one entry per pair.
+    in_sequence = {key for q in REGISTRY.sequences for key in q.steps}
+    phrases = [q.spoken_name for q in REGISTRY.sequences
+               if all(s.trained for s in REGISTRY.steps_for(q))]
     grouped: dict[str, list[str]] = {}
-    phrases: list[str] = []
     for s in ready:
+        if s.key in in_sequence:
+            continue
         if s.spoken_as:
             phrases.append(s.spoken_as)
             continue
         grouped.setdefault(s.name, [])
         if s.object:
-            grouped[s.name].append(s.object)
-    phrases += [f"{name.replace('_', ' ')} {_listing([f'the {o}' for o in objs])}"
-                if objs else name.replace("_", " ")
+            grouped[s.name].append(_said(s.object))
+    phrases += [f"{_said(name)} {_listing([f'the {o}' for o in objs])}"
+                if objs else _said(name)
                 for name, objs in grouped.items()]
-    return {"skills": skills, "trained": [s.key for s in ready],
-            "spoken": f"I can {_listing(phrases)}."}
+    extra = (" I can also run any single step of those on its own, if you ask for it."
+             if in_sequence else "")
+    return {"skills": skills, "sequences": sequences,
+            "trained": [s.key for s in ready],
+            "spoken": f"I can {_listing(phrases)}." + extra}
 
 
 def t_run_skill(body: dict) -> dict:
@@ -139,24 +145,72 @@ def t_run_skill(body: dict) -> dict:
         # not have a skill called pick_and_box" there is both wrong and useless, so
         # name the objects that DO exist and let the agent offer them.
         if REGISTRY.has_name(name) and (choices := REGISTRY.objects_for(name)):
-            have = _listing([f"the {c}" for c in choices])
-            asked = f"a {obj}" if obj else "that"
+            asked = _said(obj) if obj else "that"
+            # For a skill the sequences chain, the useful answer is the goal ("from
+            # the left or from the right") rather than the four individual moves.
+            if seqs := REGISTRY.sequences_using(name):
+                offer = _listing([q.spoken_name for q in seqs], final="or")
+                return {"ok": False, "options": choices,
+                        "sequences": [q.name for q in seqs],
+                        "spoken": f"I do not have {asked}. I can {offer}."}
+            have = _listing([f"the {_said(c)}" for c in choices])
             return {"ok": False, "options": choices,
-                    "spoken": f"I do not have {asked}. For {name.replace('_', ' ')} "
+                    "spoken": f"I do not have {asked}. For {_said(name)} "
                               f"I have {have}."}
-        known = _listing([n.replace("_", " ") for n in REGISTRY.names()])
+        known = _listing([_said(n) for n in REGISTRY.names()]
+                         + [q.spoken_name for q in REGISTRY.sequences])
         return {"ok": False, "spoken": f"I do not have a skill called "
-                                       f"{name.replace('_', ' ') or 'that'}. I can {known}."}
+                                       f"{_said(name) or 'that'}. I can {known}."}
     if not skill.trained:
         return {"ok": False, "spoken": f"I have not been trained to {skill.spoken_name} yet."}
     was_busy = RUNNER.busy
-    _enqueue([skill], body.get("order", ""))
+    queued = _enqueue([skill], body.get("order", ""))
+    if was_busy:
+        current = REGISTRY.by_key(RUNNER.state()["current_skill"] or "")
+        doing = f" I am still finishing {current.doing}." if current else ""
+        # "next" is a promise about position, and breaking it is how an operator ends
+        # up repeating themselves: with a tower already queued this is the fourth
+        # thing, not the next one, so name what it follows instead.
+        ahead = [k for k in queued[:-1] if (a := REGISTRY.by_key(k)) and a is not skill]
+        after = REGISTRY.by_key(ahead[-1]) if ahead else None
+        where = f"after {after.doing}" if after else "next"
+        return {"ok": True, "queued": skill.key, "position": len(queued),
+                "spoken": f"{doing} I will {skill.spoken_name} {where}.".strip()}
+    return {"ok": True, "started": skill.key, "spoken": skill.narration()}
+
+
+def t_run_sequence(body: dict) -> dict:
+    """Run a named chain of skills: the whole cube tower in one call.
+
+    The tower is three moves that must happen in one order -- a cube cannot be
+    placed on a cube that is not down yet -- so the order lives in skills.toml and
+    not in the agent's prompt, where it could be argued with. The agent picks WHICH
+    tower ("from the left"), never the order within it.
+
+    Like run_skill this returns immediately: three moves is over a minute of motion,
+    and a tool call that blocks that long kills the conversation. The steps go on the
+    same single queue, so `status` reports progress and `stop` drops the rest.
+    """
+    name = body.get("sequence") or body.get("name") or ""
+    seq = REGISTRY.find_sequence(name)
+    if seq is None:
+        known = _listing([q.spoken_name for q in REGISTRY.sequences], final="or")
+        return {"ok": False, "spoken": f"I do not know a sequence called "
+                                       f"{_said(name) or 'that'}. I can {known}."}
+    steps = REGISTRY.steps_for(seq)
+    if missing := [s for s in steps if not s.trained]:
+        return {"ok": False, "missing": [s.key for s in missing],
+                "spoken": f"I cannot {seq.spoken_name} yet: I have no trained policy "
+                          f"for {_listing([s.spoken_name for s in missing])}."}
+    was_busy = RUNNER.busy
+    _enqueue(steps, body.get("order", ""))
     if was_busy:
         current = REGISTRY.by_key(RUNNER.state()["current_skill"] or "")
         doing = f" I am still finishing {current.spoken_name}." if current else ""
-        return {"ok": True, "queued": skill.key,
-                "spoken": f"{doing} I will {skill.spoken_name} next.".strip()}
-    return {"ok": True, "started": skill.key, "spoken": skill.narration()}
+        return {"ok": True, "queued": [s.key for s in steps], "sequence": seq.name,
+                "spoken": f"{doing} Then I will {seq.spoken_name}.".strip()}
+    return {"ok": True, "started": [s.key for s in steps], "sequence": seq.name,
+            "spoken": seq.narration()}
 
 
 def t_plan_and_run(body: dict) -> dict:
@@ -180,7 +234,7 @@ def t_status(_: dict) -> dict:
     queued = [k.spoken_name for key in pending if (k := REGISTRY.by_key(key))]
     if state["busy"]:
         running = REGISTRY.by_key(state["current_skill"] or "")
-        spoken = (f"Still working on {running.spoken_name}." if running
+        spoken = (f"Still working on {running.doing}." if running
                   else "Still working on the current skill.")
         if queued:
             spoken += f" Then {_listing(queued)}."
@@ -228,11 +282,16 @@ def t_stop(_: dict) -> dict:
     """"Stop" has to mean stop everything, not just the step in flight -- otherwise
     the next queued skill starts a second later and the person says it again."""
     with _queue_lock:
-        dropped = len(_pending)
+        dropped = list(_pending)
     _clear_queue()
     stopped = RUNNER.abort()
-    also = f" I have also dropped the {dropped} I had queued." if dropped else ""
-    return {"ok": True, "stopped": stopped, "dropped": dropped,
+    # "the 3 I had queued" is read out as a digit and sounds like a part number; and
+    # the operator needs to know what is gone, so the keys go in the payload.
+    step = "step" if len(dropped) == 1 else "steps"
+    also = (f" I have also dropped the {_count(len(dropped))} {step} I had queued."
+            if dropped else "")
+    return {"ok": True, "stopped": stopped, "dropped": len(dropped),
+            "dropped_steps": dropped,
             "spoken": ("Stopped." + also) if stopped
                       else ("I was not moving." + also)}
 
@@ -311,6 +370,7 @@ TOOLS = {
     "grasp_check": t_grasp_check,
     "verify_stack": t_verify_stack,
     "run_skill": t_run_skill,
+    "run_sequence": t_run_sequence,
     "plan_and_run": t_plan_and_run,
     "status": t_status,
     "mark": t_mark,
@@ -447,6 +507,10 @@ def main() -> None:
         print("[voice] " + "=" * 64)
     print(f"[voice] {len(REGISTRY.skills)} skills registered, {len(ready)} trained: "
           f"{', '.join(ready) or 'none'}")
+    for q in REGISTRY.sequences:
+        total = sum(s.timeout_s for s in REGISTRY.steps_for(q))
+        gap = "" if all(s.trained for s in REGISTRY.steps_for(q)) else "  (INCOMPLETE)"
+        print(f"[voice] sequence {q.name}: {' -> '.join(q.steps)}  ~{total:.0f}s{gap}")
     print(f"[voice] listening on http://{host}:{port}  tools: {', '.join(sorted(TOOLS))}")
     if not setting("VOICE_TOKEN"):
         print("[voice] no VOICE_TOKEN set: anyone who can reach this port can move the arm")

@@ -94,8 +94,10 @@ dashboard port="7860":
     @echo "Dashboard: http://localhost:{{ port }}"
     ssh -t -L {{ port }}:127.0.0.1:7860 {{ cloud }} 'bash -lc "cd {{ cloud_dir }} && just dashboard"'
 
+# lerobot-rollout ignores the camera rename map saved at training time (SmolVLA needs
+# it), so it is read back out of the checkpoint here.
+
 # run a trained policy on the arm: just rollout outputs/pulled/pick_act "Pick up the red cube"
-# lerobot-rollout ignores the camera rename map saved at training time (SmolVLA needs it), so it is read back from the checkpoint
 rollout run task:
     ckpt="{{ run }}/checkpoints/last/pretrained_model"; \
     rename=$(python3 -c 'import json,sys; m=json.load(open(sys.argv[1])).get("rename_map") or {}; print(json.dumps(m) if m else "")' "$ckpt/train_config.json"); \
@@ -127,7 +129,7 @@ voice-server:
 rehearse:
     REHEARSAL=1 uv run python -m orchestrator.server
 
-# which sub-skills are registered, and which have a trained policy
+# which sub-skills and sequences are registered, and which have a trained policy
 skills:
     uv run python -m orchestrator.cli skills
 
@@ -155,11 +157,15 @@ grasp:
 home:
     uv run python -m orchestrator.cli home
 
-# run one sub-skill on the arm: just skill pick_and_box reindeer
+# run one sub-skill on the arm: just skill pick_and_box bear | just skill stack_cube purple_on_green
 skill name object="":
     uv run python -m orchestrator.cli run {{ name }} {{ object }}
 
-# plan and run a spoken-style instruction, typed: just order "pack the reindeer and Santa"
+# run a whole chain of skills: just sequence tower_from_left | just sequence tower_from_right
+sequence name:
+    uv run python -m orchestrator.cli sequence {{ name }}
+
+# plan and run a spoken-style instruction, typed: just order "pack the bear and the tree"
 order sentence:
     uv run python -m orchestrator.cli order {{ quote(sentence) }}
 

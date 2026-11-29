@@ -249,7 +249,7 @@ class SkillRunner:
             rec.notes = detail.splitlines()[-1][:200] if stopped_by == "error" and detail else ""
 
             spoken = {
-                "finished": f"Done. {skill.narration().rstrip('.')} is complete.",
+                "finished": f"Done, I finished {skill.doing}.",
                 "timeout": "That is as far as I got in the time I allow myself.",
                 "aborted": "Stopped.",
                 "error": "Something went wrong while I was moving.",

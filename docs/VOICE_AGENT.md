@@ -104,6 +104,13 @@ GET sidesteps both. A body value wins over a query value of the same name.
 > they said them, waiting for each to finish before starting the next. Never pass an object
 > that `list_skills` did not list — say which objects you have instead.
 >
+> For the cube tower, call `run_sequence`, never `run_skill`. There are two towers you can
+> build: `tower_from_left` puts the purple cube at the bottom, `tower_from_right` puts the
+> green cube at the bottom. If the person does not say which, ask them. Do not invent any
+> other order and do not try to assemble a tower out of single `stack_cube` calls — the
+> moves only work in the order the sequence has them. A whole tower takes about a minute,
+> so say what you are doing, then poll `status`.
+>
 > `run_skill` returns as soon as the arm starts moving, not when it finishes. Say the
 > `spoken` sentence it gives you, then call `status` until `busy` is false.
 >
@@ -143,7 +150,8 @@ Configure each as `GET`; `Body` below is the argument set, passed as query param
 | Tool | Arguments | Use |
 |---|---|---|
 | `list_skills` | `{}` | what the robot can do right now, and which policies are trained |
-| `run_skill` | `{"skill": "pick_and_box", "object": "bear"}` — natural phrasing works too: "the polar bear", "christmas tree" | start one sub-skill. `object` omitted for `stack_cube` / `push_stack` |
+| `run_skill` | `{"skill": "pick_and_box", "object": "bear"}` — natural phrasing works too: "the polar bear", "christmas tree" | start one sub-skill. `object` omitted for `push_stack` |
+| `run_sequence` | `{"sequence": "tower_from_left"}` — "from the left" works too | start a whole chain: the three-cube tower is two stacking moves plus a push, and the order is fixed in `skills.toml`, not chosen by the agent |
 | `status` | `{}` | `busy`, what is running, what is left in the plan, how the last one went |
 | `mark` | `{"outcome": "success"}` or `{"outcome": "failure", "notes": "dropped it"}` | grade the last run. Accepts good/yes/ok/correct and bad/no/wrong |
 | `retry` | `{}` | run the last skill again |
@@ -154,6 +162,12 @@ Configure each as `GET`; `Body` below is the argument set, passed as query param
 | `self_assessment` | `{"skill": "pick_and_box", "last_n": 10}` — all optional | spoken success rate from the rollout journal |
 | `data_report` | `{}` | episode counts in Mosaico, ours and every team's (~2 s, goes via ssh) |
 | `plan_and_run` | `{"order": "pack the bear and the tree"}` | keyword planner. **Do not give this to the agent** — chaining `run_skill` generalises far better. It exists for typed testing |
+
+The cube tower is the one task where the agent should **not** chain `run_skill` itself.
+A cube can only be placed on a cube that is already down, so the three moves have one
+valid order, and an agent that reorders them sweeps cubes off the table. `run_sequence`
+takes that decision away from the LLM: it picks *which* tower, never the order inside
+one. `stack_cube` stays exposed so a judge can still ask for a single move.
 
 ### Adding one in the dashboard
 
@@ -178,7 +192,7 @@ Two things the ElevenLabs docs do not state, so check them in the UI: the tool r
 timeout (set it generously if offered, though nothing here blocks on the arm) and any
 cap on tools per agent. If there is a cap, drop `plan_and_run` and `grasp_check` first.
 
-For eleven tools, the CLI is faster than eleven dashboard forms:
+For thirteen tools, the CLI is faster than thirteen dashboard forms:
 
 ```bash
 elevenlabs tools add "run_skill" --type webhook --config-path ./tool_configs/run_skill.json
@@ -193,11 +207,28 @@ elevenlabs agents push --agent "<agent-name>"
   "type": "object",
   "properties": {
     "skill":  {"type": "string", "description": "Skill name from list_skills, e.g. pick_and_box, stack_cube, push_stack, place_on_rack"},
-    "object": {"type": "string", "description": "Which figurine to pack: the polar bear, the snowman, or the Christmas tree. Omit for stack_cube and push_stack."}
+    "object": {"type": "string", "description": "For pick_and_box, which figurine: the polar bear, the snowman, or the Christmas tree. For stack_cube, which single move: purple first, green first, purple on green, or green on purple. Omit for push_stack."}
   },
   "required": ["skill"]
 }
 ```
+
+### Example parameter schema (`run_sequence`)
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "sequence": {"type": "string", "description": "Which chain to run: tower_from_left builds the three-cube tower with the purple cube at the bottom, tower_from_right with the green cube at the bottom. Each one is two stacking moves and then a push, about a minute of motion."}
+  },
+  "required": ["sequence"]
+}
+```
+
+Paste those `description` strings into the dashboard as written. They are the only
+thing the LLM has to map a judge's words onto a policy, and the object keys
+(`purple_first`, `green_on_purple`) are not words anybody says out loud — the server
+accepts the spoken forms, but the agent has to know they exist to offer them.
 
 ## 6. Voice-driven recovery counts as autonomy — confirm it
 
@@ -232,7 +263,9 @@ deliberately loud: **restart without it before demonstrating anything.**
 5. "How reliable are you at this?" → `self_assessment`, with real graded numbers.
 6. "How much have you practised?" → `data_report`, live from Mosaico.
 7. "Build me a tower." → the agent asks *which colour at the bottom?*, reads the order
-   back, builds it, then `verify_stack` reports what it actually built. Let the judge pick
-   the order: three cubes give six, so nothing here can be pre-trained.
+   back, calls `run_sequence`, and `verify_stack` reports what it actually built. Be
+   honest about the range here: of the six orders three cubes allow, two are trained
+   (purple at the bottom, green at the bottom). The judge chooses between those two,
+   and the agent should say so rather than accept an order it cannot build.
 8. Something not in the script, from the judge, in their own words → the agent maps it to
    skills it has. This is the generalisation evidence; do not script it.

@@ -1,8 +1,10 @@
 """Drive the orchestrator by typing, with no microphone and no API key.
 
     uv run python -m orchestrator.cli skills
-    uv run python -m orchestrator.cli run pick_and_box reindeer
-    uv run python -m orchestrator.cli order "pack the reindeer, the snowman and Santa"
+    uv run python -m orchestrator.cli run pick_and_box bear
+    uv run python -m orchestrator.cli run stack_cube purple_on_green
+    uv run python -m orchestrator.cli sequence tower_from_left
+    uv run python -m orchestrator.cli order "pack the bear, the snowman and the tree"
     uv run python -m orchestrator.cli mark success
     uv run python -m orchestrator.cli stats pick_and_box
     uv run python -m orchestrator.cli data
@@ -22,9 +24,29 @@ import json
 import sys
 
 from . import bridge, grasp, homing, journal, vision
-from .config import load_registry
+from .config import Registry, Skill, load_registry
 from .executor import SkillRunner
 from .planner import plan
+from .speech import said
+
+
+def _run_steps(steps: list[Skill], order: str = "") -> int:
+    """Run a chain of skills, stopping at the first failure.
+
+    Stopping matters more than finishing: step two of a tower placed on a base that
+    step one failed to put down just knocks cubes across the table, and the recovery
+    is slower than starting again.
+    """
+    runner = SkillRunner()
+    for i, skill in enumerate(steps, 1):
+        print(f"\n--- step {i}/{len(steps)}: {skill.key} ---")
+        result = runner.run(skill, source="cli", order=order)
+        print(f"SPOKEN: {result.spoken}")
+        if not result.ok:
+            print(f"stopping here: {len(steps) - i} step(s) not run")
+            return 1
+    print("\nGrade it:  uv run python -m orchestrator.cli mark success|failure")
+    return 0
 
 
 def main(argv: list[str]) -> int:
@@ -38,7 +60,32 @@ def main(argv: list[str]) -> int:
         for s in registry.skills:
             flag = "trained" if s.trained else "NO POLICY"
             print(f"{s.key:<28} {flag:<10} {s.timeout_s:>4.0f}s  {s.policy}")
+        for q in registry.sequences:
+            steps = registry.steps_for(q)
+            flag = "ready" if all(s.trained for s in steps) else "INCOMPLETE"
+            total = sum(s.timeout_s for s in steps)
+            print(f"\n{q.name:<28} {flag:<10} {total:>4.0f}s  ({len(steps)} steps)")
+            for i, s in enumerate(steps, 1):
+                print(f"  {i}. {s.key:<26} {s.timeout_s:>4.0f}s")
         return 0
+
+    if cmd in ("sequence", "seq"):
+        if not args:
+            names = ", ".join(q.name for q in registry.sequences) or "none registered"
+            print(f"usage: sequence <name>\nknown: {names}")
+            return 2
+        seq = registry.find_sequence(" ".join(args))
+        if seq is None:
+            names = ", ".join(q.name for q in registry.sequences)
+            print(f"no such sequence: {' '.join(args)}; known: {names}")
+            return 2
+        steps = registry.steps_for(seq)
+        if missing := [s.key for s in steps if not s.trained]:
+            print(f"{seq.name}: no trained policy for {', '.join(missing)}")
+            return 2
+        print(f"{seq.name}: {' -> '.join(s.key for s in steps)}")
+        print(f"SPOKEN: {seq.narration()}")
+        return _run_steps(steps, order=said(seq.name))
 
     if cmd == "run":
         if not args:
@@ -54,21 +101,21 @@ def main(argv: list[str]) -> int:
         print("Grade it:  uv run python -m orchestrator.cli mark success|failure")
         return 0 if result.ok else 1
 
+    if cmd == "sequences":
+        for q in registry.sequences:
+            steps = registry.steps_for(q)
+            print(f"{q.name:<20} {' -> '.join(s.key for s in steps)}")
+        return 0
+
     if cmd == "order":
         p = plan(" ".join(args), registry)
         print(f"SPOKEN: {p.spoken}")
         if not p.steps or p.unmatched:
             print(f"unmatched: {p.unmatched}")
             return 2
-        runner = SkillRunner()
-        for i, skill in enumerate(p.steps, 1):
-            print(f"\n--- step {i}/{len(p.steps)}: {skill.key} ---")
-            result = runner.run(skill, source="cli", order=" ".join(args))
-            print(f"SPOKEN: {result.spoken}")
-            if not result.ok:
-                print("stopping the plan here")
-                return 1
-        return 0
+        if p.sequence is not None:
+            print(f"sequence: {p.sequence.name}")
+        return _run_steps(p.steps, order=" ".join(args))
 
     if cmd == "mark":
         if not args:

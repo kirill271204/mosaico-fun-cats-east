@@ -86,12 +86,14 @@ margin = 4.0      # how far past empty_pos counts as holding something
 #
 # Raise min_blob_px if it latches onto something that is not a cube; raise
 # align_tolerance_px if a real tower is being called a row.
-# expected_cubes is 2 because the trained policy stacks one cube onto one other.
-# Raise it when a three-cube policy exists.
+# expected_cubes is 3: the finished tower is three cubes, built in two moves plus a
+# push. Confirm what colour the third cube actually is with `just colours` -- only
+# purple and green are named by the policies, and an unlisted colour reads as a
+# missing cube rather than as an error.
 [stack]
 enabled = false
 camera = "front"
-expected_cubes = 2
+expected_cubes = 3
 min_blob_px = 300
 align_tolerance_px = 60
 
@@ -118,14 +120,14 @@ purple = [[125, 60, 50, 155, 255, 255]]
 # means the arm carries on moving long after the figurine is in the box, and the next
 # skill cannot start. Size it from the demos instead (seconds, measured at 30 fps):
 #
-#              median   p90    max
-#   bear        12.6    13.5   13.8
-#   snowman     12.3    14.6   17.0
-#   tree        13.6    16.9   27.1   (one fumbled demo; p90 is the honest figure)
+#                        median   p90    max
+#   bear                   12.6    13.5   13.8
+#   snowman                12.3    14.6   17.0
+#   tree (tree_horizontal) 12.1    13.8   14.6
 #
-# Set to roughly p90 plus a small margin: enough for a slow run, no long tail of
-# undirected motion. Re-measure with the snippet in docs/PLAYBOOK.md if you record
-# more demos.
+# Every timeout_s in this file is p90 + 2.5 s, rounded up: enough for a slow run, no
+# long tail of undirected motion. Re-measure with the snippet in docs/PLAYBOOK.md if
+# you record more demos.
 #
 # `object` is a short key that names a policy. `aliases` is what a person might say
 # out loud instead, because a judge says "the polar bear", not "bear", and the agent
@@ -153,49 +155,120 @@ task = "Put the snowman in the box"
 timeout_s = 20
 speaks = "Picking up the snowman and putting it in the box."
 
+# The tree runs on tree_horizontal (50 episodes, recorded with the tree lying down),
+# which replaced pick_tree_mix13: tighter demos, so a shorter and more honest timeout.
+# outputs/pulled/pick_tree_mix13_act is the old one and is no longer referenced.
 [[skill]]
 name = "pick_and_box"
 object = "tree"
 aliases = ["christmas tree", "xmas tree", "fir tree", "pine tree",
            "christmas three", "chirstmas three", "christmas tre"]
-dataset = "pick_tree_mix13"
-policy = "outputs/pulled/pick_tree_mix13_act"
+dataset = "tree_horizontal"
+policy = "outputs/pulled/tree_horizontal_act"
 task = "Put the tree in the box"
-timeout_s = 22
+timeout_s = 16
 speaks = "Picking up the tree and putting it in the box."
 
 # ---------------------------------------------------------------- task 3: cube tower
-# This policy stacks ONE specific pair: the purple cube onto the green one. ACT
-# cannot read `task`, so a different pairing (or a third cube) is a different
-# policy and a different [[skill]] entry -- not a different prompt. Record and
-# train those separately; `object` is what tells them apart.
+# The three-cube tower is FOUR policies and two orders of play, not one policy.
 #
-# Demos: 50 episodes, median 15.1 s, settling for good by 19.3 s at p90, so
-# timeout_s = 24 leaves room for a slow run without a long tail of extra motion.
+# A cube can only be placed on a cube that is already down, so the tower is built in
+# two moves and then nudged square:
 #
-# `spoken_as` exists because "stack cube the purple" is what the default phrasing
-# would produce, and the robot has to say this out loud.
+#   from the left    purple_first -> green_on_purple -> push_stack
+#   from the right   green_first  -> purple_on_green -> push_stack
+#
+# "purple_first" is the move that puts the purple cube down as the base, so the cube
+# that goes on top of it next is the green one -- and the mirror image for green.
+# That pairing is what the [[sequence]] blocks at the bottom of this file encode; if
+# the table turns out to be laid out the other way round, swap the two second steps
+# there and nothing else needs to change.
+#
+# ACT cannot read `task`, so each move is its own policy and `object` is what tells
+# them apart. The task strings below are copied verbatim from each dataset's
+# meta/tasks.parquet; note that the two "_first" datasets were labelled with the GOAL
+# of the whole tower ("...with the purple cube at the bottom") even though the policy
+# performs only the first move. ACT cannot read it either way.
+#
+# Demo lengths, seconds at 30 fps, and timeout_s = p90 + 2.5 s rounded up:
+#
+#                     episodes  median   p90    max   timeout_s
+#   purple_first          50     14.3    18.4   39.2     21
+#   green_on_purple       49     15.2    18.4   22.2     21
+#   green_first           50     16.7    24.4   30.1     27
+#   purple_on_green       50     15.2    20.9   30.0     23
+#   push_tower            50      9.3    13.6   20.0     16
+#
+# so a tower is about 58 seconds of motion from the left and 64 from the right, plus
+# roughly 8 seconds of model load per step.
+#
+# `aliases` deliberately does NOT contain a bare "purple" or "green": with four
+# stacking moves a bare colour is ambiguous, and guessing wrong here puts a cube on
+# the table instead of on the tower. Asking which move beats guessing.
+# `spoken_as` exists because the default phrasing would have the robot say
+# "stack cube the purple first" out loud.
+
 [[skill]]
 name = "stack_cube"
-object = "purple"
-aliases = ["purple cube", "purple block", "violet", "purple on green",
-           "purple on the green", "purple on top of the green",
-           "purple cube on the green cube"]
+object = "purple_first"
+aliases = ["purple first", "purple base", "purple cube first", "first purple",
+           "start with the purple", "start with the purple cube"]
+spoken_as = "put the purple cube down first"
+dataset = "stack_purple_first"
+policy = "outputs/pulled/stack_purple_first_act"
+task = "Stack the three cubes with the purple cube at the bottom"
+timeout_s = 21
+speaks = "Putting the purple cube down first."
+
+[[skill]]
+name = "stack_cube"
+object = "green_on_purple"
+aliases = ["green on purple", "green on the purple", "green on top of the purple",
+           "green cube on the purple cube", "green cube on the purple",
+           "green cube on the purple one", "green on top"]
+spoken_as = "stack the green cube on the purple one"
+dataset = "stack_green_on_purple"
+policy = "outputs/pulled/stack_green_on_purple_act"
+task = "Stack the green cube on top of the purple cube"
+timeout_s = 21
+speaks = "Stacking the green cube on the purple one."
+
+[[skill]]
+name = "stack_cube"
+object = "green_first"
+aliases = ["green first", "green base", "green cube first", "first green",
+           "start with the green", "start with the green cube"]
+spoken_as = "put the green cube down first"
+dataset = "stack_green_first"
+policy = "outputs/pulled/stack_green_first_act"
+task = "Stack the three cubes with the green cube at the bottom"
+timeout_s = 27
+speaks = "Putting the green cube down first."
+
+[[skill]]
+name = "stack_cube"
+object = "purple_on_green"
+aliases = ["purple on green", "purple on the green", "purple on top of the green",
+           "purple cube on the green cube", "purple cube on the green",
+           "purple cube on the green one", "purple on top", "violet on the green"]
 spoken_as = "stack the purple cube on the green one"
 dataset = "stack_purple_on_green"
 policy = "outputs/pulled/stack_purple_on_green_act"
 task = "Stack the purple cube on top of the green cube"
-timeout_s = 24
+timeout_s = 23
 speaks = "Stacking the purple cube on the green one."
 
+# The move that finishes every tower: square the stack up once it is three high.
 # `ends_holding = true` for a skill that should finish WITH the object in the gripper;
 # the default (false) means the skill puts the object down somewhere.
 [[skill]]
 name = "push_stack"
+aliases = ["push the tower", "straighten the tower", "square it up", "nudge the tower"]
+spoken_as = "push the tower straight"
 dataset = "push_tower"
 policy = "outputs/pulled/push_tower_act"
 task = "Push the cube tower forward by 1 cm"
-timeout_s = 15
+timeout_s = 16
 speaks = "Pushing the stack."
 
 # ---------------------------------------------------------------- task 2: shape rack
@@ -216,3 +289,37 @@ policy = "outputs/pulled/rack_square_act"
 task = "Put the square shape on the rack"
 timeout_s = 35
 speaks = "Putting the square on the rack."
+
+# ---------------------------------------------------------------- sequences
+# A chain of skills under one name, because a person asks for the tower and not for
+# three separate moves. Keeping the order here rather than in the voice agent's
+# prompt means the robot cannot be talked into stacking in an order that physically
+# cannot work, and the typed path (`just sequence tower_from_left`) runs exactly what
+# the voice path runs.
+#
+# `steps` are skill keys, "<name>:<object>", and they are checked when the registry
+# loads: a typo refuses to load rather than stopping a demo halfway through with a
+# half-built tower.
+#
+# `aliases` here are the GOAL-level phrasings -- "from the left", "purple at the
+# bottom" -- while the individual moves keep the move-level ones ("purple first").
+# A sequence is matched before a single skill, so asking for the goal builds the
+# whole tower, and asking for one move still runs just that move.
+
+[[sequence]]
+name = "tower_from_left"
+aliases = ["from the left", "left", "left side", "starting from the left",
+           "start from the left", "tower from the left", "left tower",
+           "purple at the bottom", "purple on the bottom", "purple underneath"]
+spoken_as = "build the tower from the left"
+steps = ["stack_cube:purple_first", "stack_cube:green_on_purple", "push_stack"]
+speaks = "Building the tower from the left: purple down first, then green on top, then I square it up."
+
+[[sequence]]
+name = "tower_from_right"
+aliases = ["from the right", "right", "right side", "starting from the right",
+           "start from the right", "tower from the right", "right tower",
+           "green at the bottom", "green on the bottom", "green underneath"]
+spoken_as = "build the tower from the right"
+steps = ["stack_cube:green_first", "stack_cube:purple_on_green", "push_stack"]
+speaks = "Building the tower from the right: green down first, then purple on top, then I square it up."

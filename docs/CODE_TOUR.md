@@ -274,15 +274,16 @@ wins, so a human grade always overrides a sensor grade.
 
 ---
 
-## 4. The twelve tools
+## 4. The thirteen tools
 
 All at `/tool/<name>`, GET or POST, every one returning a `spoken` field.
 
 | tool | moves the arm | what it is for |
 |---|---|---|
 | `list_skills` | no | "what can you do?" — only `trained` skills are named |
-| `run_skill` | **yes** | the one way to make the arm move; returns immediately |
-| `plan_and_run` | **yes** | one big sentence → a sequence; typed-testing fallback |
+| `run_skill` | **yes** | one sub-skill; returns immediately |
+| `run_sequence` | **yes** | a fixed chain under one name — the whole cube tower |
+| `plan_and_run` | **yes** | one big sentence → several skills; typed-testing fallback |
 | `status` | no | poll after `run_skill`; busy / pending / last result |
 | `stop` | aborts | "stop!" — SIGINT the running process |
 | `retry` | **yes** | "try that again" — re-runs the last journal entry's skill |
@@ -302,10 +303,12 @@ Plus two non-tool paths: `GET /health` (is it up, what tools exist) and
 
 ### `laptop/skills.toml` — the source of truth
 
-Nothing else in the codebase hardcodes a skill. Four sections:
+Nothing else in the codebase hardcodes a skill. Five sections:
 
-- `[[skill]]` × 7 — `name`, `object`, `dataset`, `policy`, `task`, `timeout_s`,
-  `speaks`, and optionally `home_first` / `ends_holding`
+- `[[skill]]` × 10 — `name`, `object`, `dataset`, `policy`, `task`, `timeout_s`,
+  `speaks`, and optionally `aliases` / `spoken_as` / `home_first` / `ends_holding`
+- `[[sequence]]` × 2 — `name`, `steps` (skill keys, in order), `aliases`,
+  `spoken_as`, `speaks`. The two cube towers
 - `[home]` + `[home.pose]` — the fixed pose every skill starts from
 - `[grasp]` — `empty_pos` and `margin` for the grasp sensor
 - `[stack]` + `[stack.colours]` — HSV ranges for the cube verifier
@@ -318,15 +321,16 @@ lights. Turn each one on when you have measured it.
 
 | file | job | the one thing to know |
 |---|---|---|
-| `config.py` | parse `skills.toml` + `.env` into frozen dataclasses | `Skill.trained` is just "does the policy folder exist"; `Registry.find()` widens key → alias → word match so spoken phrasing resolves |
-| `server.py` | 12 HTTP endpoints, auth, arg parsing | every handler returns `spoken`; nothing blocks |
+| `config.py` | parse `skills.toml` + `.env` into frozen dataclasses | `Skill.trained` is just "does the policy folder exist"; `Registry.find()` widens key → alias → word match so spoken phrasing resolves. A `[[sequence]]` step that names no registered skill refuses to load at all |
+| `speech.py` | key → spoken word, list → spoken list | no imports, on purpose: everything that talks depends on it. `purple_first` must never reach a judge's ears as "purple underscore first" |
+| `server.py` | 13 HTTP endpoints, auth, arg parsing | every handler returns `spoken`; nothing blocks |
 | `executor.py` | run one rollout, bounded in time | `build_command()` is the only place rollout flags live |
 | `homing.py` | scripted joint move to `[home.pose]` | `connect(calibrate=False)` is mandatory — `calibrate=True` calls `input()` and hangs the thread forever |
 | `grasp.py` | the gripper as a grasp sensor | trusted in one direction only; read the HONEST LIMIT docstring |
 | `vision.py` | read the cube tower off the front camera | the one task where a match *is* proof of success |
 | `journal.py` | append-only JSONL + success rates | `success_rate` is `None`, not 0, when nothing is graded |
 | `bridge.py` | ssh to the cloud machine, run `mosaico` | needs `just connect` to have been run there once |
-| `planner.py` | keyword sentence → skill sequence | **not given to the agent** — the LLM handles phrasing far better |
+| `planner.py` | keyword sentence → skill chain | **not given to the agent** — the LLM handles phrasing far better. Objects match before sequences, so one named move stays one move |
 | `cli.py` | every function, typed, no voice | how you test anything without ElevenLabs |
 
 ### `laptop/` elsewhere
@@ -417,6 +421,36 @@ key as a whole word inside the phrase, alias as a whole word) and matching is
 word-level, so `treehouse` never counts as `tree`. Speech-to-text mishearings belong in
 `aliases` too: "tree" comes back as "three" constantly.
 
+### Add a sequence
+
+A `[[sequence]]` is a chain of skills under one name. The three-cube tower is the
+reason it exists: it is two stacking moves and a push, and a cube cannot be placed on
+a cube that is not down yet, so the three have exactly one valid order.
+
+```toml
+[[sequence]]
+name = "tower_from_left"
+aliases = ["from the left", "purple at the bottom"]
+spoken_as = "build the tower from the left"
+steps = ["stack_cube:purple_first", "stack_cube:green_on_purple", "push_stack"]
+speaks = "Building the tower from the left: purple down first, then green on top."
+```
+
+Why this is data and not a line in the agent's prompt: an LLM given three stacking
+tools will sometimes order them wrong, and a wrong order does not fail politely — it
+drives the gripper into a cube that is not where the policy expects and sweeps the
+others off the table. `run_sequence` lets the agent choose *which* tower and never the
+order inside one. The individual moves stay exposed as `stack_cube`, so a judge can
+still ask for one.
+
+`steps` are resolved when the registry loads, so a typo is a refusal to start rather
+than a demo that stops halfway with a half-built tower.
+
+Aliases split by level: the sequence takes the **goal** phrasings ("from the left",
+"purple at the bottom"), each skill keeps the **move** phrasings ("purple first"). The
+planner matches objects before sequences, so "stack the purple cube on the green one"
+runs that one move while "build the tower from the left" runs all three.
+
 ### Add a tool
 
 Two steps, and people forget the second:
@@ -459,6 +493,8 @@ just rehearse                 # REHEARSAL=1: every skill is a timed no-op, separ
 ROLLOUT_CMD=./stub.sh just voice-server   # real executor, fake rollout binary
 just skills                   # the registry, and which policies exist
 just skill pick_and_box bear              # one skill, no voice
+just skill stack_cube purple_on_green     # one stacking move
+just sequence tower_from_left             # the whole tower: two moves plus the push
 just order "pack the bear and the tree"   # the planner, typed
 just stats pick_and_box       # success rates from the journal
 curl -s localhost:8787/health

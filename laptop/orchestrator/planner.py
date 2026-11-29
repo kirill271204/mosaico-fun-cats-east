@@ -14,7 +14,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .config import Registry, Skill
+from .config import Registry, Sequence, Skill
+from .speech import listing, said
 
 # words that mean "do the whole thing" for a task
 TASK_ALIASES = {
@@ -28,18 +29,56 @@ TASK_ALIASES = {
 COUNT_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
                "both": 2, "all": 0}  # 0 = every variant the registry knows
 
+# A one-word sequence alias ("left") is only taken as a sequence when the sentence is
+# also about stacking. Otherwise "put the one on the left in the box" would build a
+# tower, which is the worst kind of misunderstanding: confident and three moves long.
+STACK_CONTEXT = re.compile(r"\b(stack\w*|tower|cubes?|blocks?|pile)\b")
+
 
 @dataclass
 class Plan:
     steps: list[Skill]
     unmatched: list[str]
     spoken: str
+    sequence: Sequence | None = None   # set when the whole plan came from one
+
+
+def _match_sequence(text: str, registry: Registry) -> tuple[int, Sequence] | None:
+    """The first sequence named in the sentence, and where, longest phrase first."""
+    phrases = sorted(
+        ((phrase, seq) for seq in registry.sequences
+         for phrase in (said(seq.name), *seq.aliases)),
+        key=lambda ps: -len(ps[0]),
+    )
+    best: tuple[int, Sequence] | None = None
+    for phrase, seq in phrases:
+        m = re.search(rf"\b{re.escape(phrase)}\b", text)
+        if m is None:
+            continue
+        if " " not in phrase and not STACK_CONTEXT.search(text):
+            continue      # a bare "left" needs the sentence to be about cubes
+        if best is None or m.start() < best[0]:
+            best = (m.start(), seq)
+    return best
+
+
+def _steps_spoken(steps: list[Skill], registry: Registry,
+                  seq: Sequence | None = None) -> tuple[list[str], str]:
+    """The sentence to say for a resolved plan, plus whatever is untrained."""
+    untrained = [s.key for s in steps if not s.trained]
+    if untrained:
+        missing = listing([s.spoken_name for s in steps if not s.trained])
+        return untrained, f"I have no trained policy for {missing} yet."
+    if seq is not None:
+        return [], seq.narration()
+    return [], "Plan: " + ", then ".join(s.spoken_name for s in steps) + "."
 
 
 def plan(order: str, registry: Registry) -> Plan:
     text = order.lower()
     steps: list[Skill] = []
     unmatched: list[str] = []
+    sequence: Sequence | None = None
 
     # 1. objects named explicitly, in the order the sentence mentions them.
     # Aliases count too, so "pack the polar bear and the Christmas three" plans the
@@ -51,7 +90,7 @@ def plan(order: str, registry: Registry) -> Plan:
     claimed: list[tuple[int, int]] = []
     named = sorted(
         ((phrase, skill) for skill in registry.skills if skill.object
-         for phrase in (skill.object, *skill.aliases)),
+         for phrase in (said(skill.object), *skill.aliases)),
         key=lambda ps: -len(ps[0]),
     )
     for phrase, skill in named:
@@ -60,13 +99,38 @@ def plan(order: str, registry: Registry) -> Plan:
                 continue      # these words already named an object
             claimed.append((m.start(), m.end()))
             hits.append((m.start(), skill))
+    # 2. a whole sequence by name: "build the tower from the left", merged into the
+    # objects at the point the sentence mentions it, so "pack the bear, then stack
+    # from the left" runs all four moves in the order they were asked for rather
+    # than quietly doing the bear and dropping the tower.
+    #
+    # Objects are matched first, not the sequence, because naming one move ("stack
+    # the purple cube on the green one") has to mean that one move even though the
+    # tower is a sequence too. Ask for the goal and you get the chain; ask for a
+    # move and you get the move.
+    if found := _match_sequence(text, registry):
+        at, seq = found
+        chain = registry.steps_for(seq)
+        # the whole plan came from the sequence only if nothing else matched, which
+        # is what decides whether the robot narrates "building the tower" or lists
+        # the individual steps
+        sequence = seq if not hits else None
+        hits += [(at, s) for s in chain]
     steps.extend(s for _, s in sorted(hits, key=lambda h: h[0]))
 
-    # 2. no object named: fall back to the verb, e.g. "stack the cubes twice"
+    # 3. no object and no sequence: fall back to the verb, e.g. "stack the cubes".
+    # Earliest verb in the sentence wins, rather than the first one this dict happens
+    # to list: "push the tower" is a push, even though "tower" is a stacking word too.
     if not steps:
-        for word, (name, obj) in TASK_ALIASES.items():
-            if not re.search(rf"\b{word}\w*\b", text):
-                continue
+        verbs = sorted(
+            ((m.start(), word) for word in TASK_ALIASES
+             if (m := re.search(rf"\b{word}\w*\b", text))),
+        )
+        for _, word in verbs:
+            name, obj = TASK_ALIASES[word]
+            # A verb that several sequences share ("stack") is a question about which
+            # one, and the sequences are the useful answer -- "from the left or from
+            # the right?" -- not a list of the four individual moves.
             if objs := registry.objects_for(name):
                 # "pack everything" -> every variant we have a policy for
                 if re.search(r"\b(all|everything|every|the lot)\b", text):
@@ -76,13 +140,25 @@ def plan(order: str, registry: Registry) -> Plan:
                     # Asking "which one? I know purple" would be a question with one
                     # possible answer, which is just a worse way of saying yes.
                     steps.append(only)
+                elif len(seqs := registry.sequences_using(name)) == 1:
+                    sequence = seqs[0]
+                    steps = registry.steps_for(sequence)
+                elif seqs:
+                    # Several sequences chain this skill, so "stack the cubes" is a
+                    # question about which tower -- and the sequences, not the four
+                    # individual moves, are the answer a person can act on.
+                    unmatched.append(
+                        f"{word} (which one? I can "
+                        f"{listing([q.spoken_name for q in seqs], final='or')})")
                 else:
-                    unmatched.append(f"{word} (which one? I know {', '.join(objs)})")
+                    unmatched.append(
+                        f"{word} (which one? I know "
+                        f"{listing([said(o) for o in objs], final='or')})")
             elif skill := registry.find(name):
                 steps.append(skill)
             break
 
-    # 3. repeats: "stack two cubes", "three times"
+    # 4. repeats: "push twice", "three times"
     if len(steps) == 1 and not steps[0].object:
         n = next((v for w, v in COUNT_WORDS.items()
                   if re.search(rf"\b{w}\b", text) and v > 1), None)
@@ -90,14 +166,9 @@ def plan(order: str, registry: Registry) -> Plan:
         if n:
             steps = steps * n
 
-    untrained = [s.key for s in steps if not s.trained]
     if not steps:
-        spoken = ("I did not catch which skill you want. I can "
-                  f"{', '.join(registry.names()).replace('_', ' ')}.")
-    elif untrained:
-        missing = ", ".join(dict.fromkeys(
-            s.spoken_name for s in steps if not s.trained))
-        spoken = f"I have no trained policy for {missing} yet."
-    else:
-        spoken = "Plan: " + ", then ".join(s.spoken_name for s in steps) + "."
-    return Plan(steps, unmatched + untrained, spoken)
+        known = listing([said(n) for n in registry.names()]
+                        + [said(q.name) for q in registry.sequences])
+        return Plan([], unmatched, f"I did not catch which skill you want. I can {known}.")
+    untrained, spoken = _steps_spoken(steps, registry, sequence)
+    return Plan(steps, unmatched + untrained, spoken, sequence)

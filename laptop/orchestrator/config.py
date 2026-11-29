@@ -6,6 +6,8 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .speech import said as _said
+
 LAPTOP_DIR = Path(__file__).resolve().parent.parent
 SKILLS_FILE = LAPTOP_DIR / "skills.toml"
 
@@ -22,6 +24,18 @@ def _norm(text: str) -> str:
             out = out[len(article):]
             break
     return out
+
+
+def _key(text: str) -> str:
+    """The canonical registry spelling of a name or an object key.
+
+    Keys are identifiers rather than speech -- `pick_and_box`, `purple_first`.
+    Normalising first and putting the underscores back afterwards means
+    "Purple First", "purple first" and "purple_first" all land on the same key, so
+    the agent can pass along roughly what it heard instead of the registry insisting
+    on snake_case.
+    """
+    return _norm(text).replace(" ", "_")
 
 
 def _has_word(haystack: str, needle: str) -> bool:
@@ -122,11 +136,52 @@ class Skill:
         """
         if self.spoken_as:
             return self.spoken_as
-        words = self.name.replace("_", " ")
-        return f"{words} the {self.object}" if self.object else words
+        words = _said(self.name)
+        return f"{words} the {_said(self.object)}" if self.object else words
+
+    @property
+    def doing(self) -> str:
+        """What the robot is in the middle of, as a gerund: "putting the purple cube
+        down first".
+
+        `spoken_name` is an infinitive, because it has to read after "I can" and "I
+        will"; this one has to read after "still working on", where an infinitive
+        does not. `speaks` is already written in exactly this form, so it is the
+        source rather than a second phrase to keep in step.
+        """
+        if self.speaks:
+            said_ = self.speaks.strip().rstrip(".")
+            return said_[0].lower() + said_[1:] if said_ else self.spoken_name
+        return self.spoken_name
 
     def narration(self) -> str:
         return self.speaks or f"Running {self.spoken_name}."
+
+
+@dataclass(frozen=True)
+class Sequence:
+    """A fixed chain of skills with a single name, e.g. the whole cube tower.
+
+    The three-cube tower is not one policy: it is first-cube, second-cube, push. A
+    person asks for the tower, not for three moves, and the agent should not have to
+    remember which move follows which -- getting that order wrong knocks the tower
+    over. So the order lives here, in data, next to the policies it chains.
+
+    `steps` are skill keys ("stack_cube:purple_first"), resolved at load time, so a
+    typo fails when the registry loads rather than halfway through a demo.
+    """
+    name: str
+    steps: tuple[str, ...]
+    aliases: tuple[str, ...] = ()
+    spoken_as: str = ""
+    speaks: str = ""
+
+    @property
+    def spoken_name(self) -> str:
+        return self.spoken_as or _said(self.name)
+
+    def narration(self) -> str:
+        return self.speaks or f"Starting {self.spoken_name}."
 
 
 @dataclass
@@ -135,6 +190,7 @@ class Registry:
     home: HomeConfig = field(default_factory=HomeConfig)
     grasp: GraspConfig = field(default_factory=GraspConfig)
     stack: StackConfig = field(default_factory=StackConfig)
+    sequences: list[Sequence] = field(default_factory=list)
 
     def homes_before(self, skill: Skill) -> bool:
         """Whether to run the scripted home move before this skill."""
@@ -167,10 +223,11 @@ class Registry:
             return None
 
         if want is not None:
+            want_key = want.replace(" ", "_")
             for match in (
-                lambda s: s.object == want,
+                lambda s: s.object == want_key,
                 lambda s: want in s.aliases,
-                lambda s: bool(s.object) and _has_word(want, s.object),
+                lambda s: bool(s.object) and _has_word(want, _said(s.object)),
                 lambda s: any(_has_word(want, a) for a in s.aliases),
             ):
                 if hit := next((s for s in candidates if match(s)), None):
@@ -191,6 +248,31 @@ class Registry:
     def names(self) -> list[str]:
         return list(dict.fromkeys(s.name for s in self.skills))
 
+    def find_sequence(self, name: str) -> Sequence | None:
+        """Resolve a sequence name, widening the same way `find` does for skills."""
+        want = _norm(name)
+        if not want:
+            return None
+        for match in (
+            lambda q: q.name == want.replace(" ", "_"),
+            lambda q: want in q.aliases,
+            lambda q: _has_word(want, _said(q.name)),
+            lambda q: any(_has_word(want, a) for a in q.aliases),
+        ):
+            if hit := next((q for q in self.sequences if match(q)), None):
+                return hit
+        return None
+
+    def steps_for(self, seq: Sequence) -> list[Skill]:
+        """The sequence's skills, in order. Every key resolved at load time."""
+        return [s for key in seq.steps if (s := self.by_key(key))]
+
+    def sequences_using(self, name: str) -> list[Sequence]:
+        """Sequences that chain the given skill name -- "which tower?" for `stack_cube`."""
+        want = _key(name)
+        return [q for q in self.sequences
+                if any(k.split(":", 1)[0] == want for k in q.steps)]
+
 
 def load_registry(path: Path | None = None) -> Registry:
     path = path or SKILLS_FILE
@@ -204,10 +286,10 @@ def load_registry(path: Path | None = None) -> Registry:
             raise ValueError(f"{path}: skill #{i} is missing {sorted(missing)}")
         skills.append(
             Skill(
-                name=str(entry["name"]).strip().lower(),
+                name=_key(entry["name"]),
                 policy=str(entry["policy"]),
                 task=str(entry["task"]),
-                object=(str(entry["object"]).strip().lower() if entry.get("object") else None),
+                object=(_key(entry["object"]) if entry.get("object") else None),
                 dataset=entry.get("dataset"),
                 timeout_s=float(entry.get("timeout_s", 30.0)),
                 speaks=str(entry.get("speaks", "")),
@@ -254,7 +336,36 @@ def load_registry(path: Path | None = None) -> Registry:
         align_tolerance_px=int(stack_raw.get("align_tolerance_px", 60)),
         colours=colours or dict(DEFAULT_CUBE_COLOURS),
     )
-    return Registry(skills, home, grasp, stack)
+    # Sequences are parsed last because every step has to name a skill that exists.
+    # A bad key here is a demo that stops halfway with the tower half-built, so it is
+    # worth refusing to load at all: `just skills` then says exactly which key is wrong.
+    by_key = {s.key: s for s in skills}
+    sequences: list[Sequence] = []
+    for i, entry in enumerate(raw.get("sequence", [])):
+        missing = {"name", "steps"} - entry.keys()
+        if missing:
+            raise ValueError(f"{path}: sequence #{i} is missing {sorted(missing)}")
+        name = _key(entry["name"])
+        steps: list[str] = []
+        for step in entry["steps"]:
+            skill_name, _, obj = str(step).partition(":")
+            hit = Registry(skills).find(skill_name, obj or None)
+            if hit is None or hit.key not in by_key:
+                raise ValueError(
+                    f"{path}: sequence {name!r} step {step!r} is not a registered "
+                    f"skill. Known: {', '.join(sorted(by_key))}")
+            steps.append(hit.key)
+        sequences.append(
+            Sequence(
+                name=name,
+                steps=tuple(steps),
+                aliases=tuple(_norm(a) for a in (entry.get("aliases") or []) if _norm(a)),
+                spoken_as=str(entry.get("spoken_as", "")).strip(),
+                speaks=str(entry.get("speaks", "")),
+            )
+        )
+
+    return Registry(skills=skills, home=home, grasp=grasp, stack=stack, sequences=sequences)
 
 
 # ---------------------------------------------------------------------- settings

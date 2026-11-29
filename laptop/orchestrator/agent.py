@@ -168,6 +168,14 @@ def render(reg: Registry, tiers: tuple[str, ...] = (CORE, STRONG, OPTIONAL)) -> 
     """The paste-ready dashboard configuration, tier by tier."""
     out: list[str] = []
     url = base_url()
+    # The URL carries NO {placeholder}. A placeholder in the URL is how the dashboard
+    # declares a PATH parameter, and it then refuses to accept the same name as a
+    # query parameter -- which is the contradiction to avoid. It matters beyond
+    # tidiness: the server reads arguments out of the query string only
+    # (parse_qs on the request path), and values here are prose -- mark's `outcome`
+    # is a whole sentence, run_skill's `object` can be "polar bear". A declared query
+    # parameter gets URL-encoded by the dashboard; a value pasted into a URL template
+    # may not, and an unencoded space breaks the request line.
     headings = {CORE: "CORE -- the demo does not work without these",
                 STRONG: "STRONG -- what makes it answer a judge well",
                 OPTIONAL: "OPTIONAL -- if the dashboard has room",
@@ -181,19 +189,20 @@ def render(reg: Registry, tiers: tuple[str, ...] = (CORE, STRONG, OPTIONAL)) -> 
         out.append(f"  {headings[tier]}")
         out.append("=" * 76)
         for spec in specs:
-            query = "".join(f"&{p.name}={{{p.name}}}" for p in spec.params)
-            query = ("?" + query[1:]) if query else ""
             out.append("")
             out.append(f"--- {spec.name} " + "-" * (70 - len(spec.name)))
             out.append(f"  Name        {spec.name}")
             out.append(f"  Method      GET")
-            out.append(f"  URL         {url}/tool/{spec.name}{query}")
+            out.append(f"  URL         {url}/tool/{spec.name}")
             out.append(f"  Headers     Authorization -> Secret -> Bearer <VOICE_TOKEN>")
             out.append(f"  Description {spec.purpose(reg)}")
             if not spec.params:
                 out.append("  Parameters  none")
                 continue
-            out.append("  Parameters  (value type: LLM Prompt, data type: string)")
+            out.append("  Parameters  QUERY parameters -- not path, and not body.")
+            out.append("              Each: value type LLM Prompt, data type string.")
+            out.append("              Leave the URL above without any {placeholder}:")
+            out.append("              the dashboard appends and encodes these itself.")
             for p in spec.params:
                 tag = "required" if p.required else "optional"
                 out.append(f"    {p.name} [{tag}]")

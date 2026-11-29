@@ -88,10 +88,28 @@ POST /tool/run_skill?skill=pick_and_box&object=bear
 POST /tool/run_skill      {"skill": "pick_and_box", "object": "bear"}
 ```
 
-**Configure the ElevenLabs tools as GET with query placeholders.** The dashboard requires
-at least one body parameter on a POST, which is awkward for the seven tools that take no
-arguments at all, and it documents URL placeholders more precisely than its body schema.
-GET sidesteps both. A body value wins over a query value of the same name.
+**Configure the ElevenLabs tools as GET with query parameters and a plain URL.** The
+dashboard requires at least one body parameter on a POST, which is awkward for the eight
+tools that take no arguments at all; GET sidesteps that.
+
+Do **not** put `{placeholder}` in the URL. A placeholder is how the dashboard declares a
+**path** parameter, and it then refuses the same name as a query parameter — so the URL
+stays plain and every argument is a **Query parameter** row. That is not just tidiness:
+the server reads arguments out of the query string (`parse_qs` on the request path), and
+these values are prose. `mark`'s `outcome` is a whole sentence ("no, it dropped it") and
+`object` can be "polar bear". A declared query parameter is URL-encoded by the dashboard;
+a value substituted into a URL template may not be, and an unencoded space breaks the
+request line.
+
+The server's own log is the test. It prints every request it receives, so a tower request
+should show the value arriving:
+
+```
+[voice] 127.0.0.1 "GET /tool/run_sequence?sequence=tower_from_left HTTP/1.1" 200 -
+```
+
+A missing value, or a literal `%7Bsequence%7D`, means the argument is wired as a path
+parameter instead of a query one.
 
 ## 4. The system prompt
 
@@ -201,8 +219,8 @@ Agent settings → **Add Tool** → Tool Type **Webhook**, then:
 | Name | `run_skill` — must match the path, the server routes on it |
 | Description | what it does *and when to call it*: this is all the LLM has to go on |
 | Method | `GET` — avoids the dashboard's mandatory body parameter |
-| URL | `https://<your-domain>/tool/run_skill?skill={skill}&object={object}` |
-| Query parameters | the placeholders above; leave Body parameters empty |
+| URL | `https://<your-domain>/tool/run_skill` — **no `{placeholder}`** |
+| Query parameters | one row per argument; leave Path and Body parameters empty |
 | Headers | `Authorization` → type **Secret** → Create New Secret → `Bearer <your VOICE_TOKEN>` |
 | Parameters | one row per placeholder, value type **LLM Prompt**, data type `string`, with a description naming the valid values |
 

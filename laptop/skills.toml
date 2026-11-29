@@ -173,7 +173,7 @@ purple = [[125, 60, 50, 155, 255, 255]]
 # skill cannot start. Size it from the demos instead (seconds, measured at 30 fps):
 #
 #                        median   p90    max
-#   bear                   12.6    13.5   13.8
+#   bear (bear_horizontal) 11.6    15.2   27.9
 #   snowman                12.3    14.6   17.0
 #   tree (tree_horizontal) 12.1    13.8   14.6
 #
@@ -187,13 +187,18 @@ purple = [[125, 60, 50, 155, 255, 255]]
 # -> alias-as-a-word, so "put that Christmas tree in the box" resolves to `tree`.
 # Mishearings belong here too: speech-to-text turns "tree" into "three" constantly.
 
+# The bear runs on bear_horizontal (50 episodes, recorded with the bear lying down),
+# which replaced pick_bear_mix12 -- a merge of three earlier sets that only ever
+# existed on the cloud machine and so was never in Mosaico. bear_horizontal is, so
+# every trained skill now has its demonstrations in the shared store.
+# outputs/pulled/pick_bear_mix12_act is the old one and is no longer referenced.
 [[skill]]
 name = "pick_and_box"
 object = "bear"
 aliases = ["polar bear", "white bear", "teddy", "teddy bear", "bear figurine"]
-dataset = "pick_bear_mix12"
-policy = "outputs/pulled/pick_bear_mix12_act"
-task = "Pick up the bear and place it in the box"
+dataset = "bear_horizontal"
+policy = "outputs/pulled/bear_horizontal_act"
+task = "Put the bear in the box"
 timeout_s = 18
 speaks = "Picking up the bear and putting it in the box."
 

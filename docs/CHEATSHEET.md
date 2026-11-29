@@ -201,6 +201,8 @@ or the prompt.
 | it refuses a shape or a figurine it should have | `run_skill`'s `object` description, same fix |
 | it assembles a tower out of single moves | the tower paragraph is missing from the system prompt |
 | it asks you to rephrase "no, it dropped it" | `mark`'s `outcome` description did not land |
+| it chatters while the arm works | the prompt is older than the "STOP TALKING and listen" rule — re-paste it. `status` now also returns `announce: false` when nothing has changed |
+| it says the same thing twice at the start | same fix: the tool's own line is the announcement, nothing goes before it |
 | the prompt or greeting seems old | the config is read when the conversation OPENS — press `S`, then `S` again |
 | the voice will not start in the page | press `Z` for the official widget; failing that, talk from the ElevenLabs dashboard. The robot works either way |
 | a tool endpoint fails | `just check-tools` — server, token or tunnel |

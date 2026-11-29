@@ -38,6 +38,9 @@ _work: "_queue.Queue[tuple]" = _queue.Queue()   # (skill, order) waiting to run
 _pending: list[str] = []      # keys queued but not started, for `status`
 _history: list[dict] = []     # finished runs in this session, newest last
 _worker: threading.Thread | None = None
+# The last thing `status` described, so a repeated poll can say "nothing new" instead
+# of handing the agent another sentence to read out. See t_status.
+_last_status: str = ""
 
 
 def _clear_queue() -> None:
@@ -242,6 +245,18 @@ def t_plan_and_run(body: dict) -> dict:
 
 
 def t_status(_: dict) -> dict:
+    """Is the arm still moving, what is queued, how the last one went.
+
+    `announce` is the important field. The agent is told to say the `spoken` line of
+    every tool result, and it polls -- so without this, each poll became another
+    "Still working on putting the circle on the rack" and the robot talked over
+    itself for the length of a run. When nothing has changed since the last poll,
+    `announce` is false and there is nothing new to say.
+
+    `spoken` is still filled in, because someone asking "what are you doing?" wants
+    an answer whether or not it has changed since the robot last mentioned it.
+    """
+    global _last_status
     with _queue_lock:
         pending, last = list(_pending), (_history[-1] if _history else None)
     state = RUNNER.state()
@@ -256,8 +271,11 @@ def t_status(_: dict) -> dict:
         spoken = last["spoken"] + (f" Next: {_listing(queued)}." if queued else "")
     else:
         spoken = "I am idle and waiting for an instruction."
+    with _queue_lock:
+        fresh = spoken != _last_status
+        _last_status = spoken
     return {"busy": state["busy"], "current": state["current_skill"],
-            "pending": pending, "last": last, "spoken": spoken}
+            "pending": pending, "last": last, "announce": fresh, "spoken": spoken}
 
 
 def _ago(stamp: str | None) -> str:

@@ -72,7 +72,7 @@ if [[ -z "$trained" ]]; then
         say "no trained policies, but REHEARSAL is on, so every skill is a no-op."
     else
         die "no trained policies on disk. Bring one back with:
-     just pull-policy pick_bear_mix12_act
+     just pull-policy bear_horizontal_act
      ...or rehearse the conversation without the arm:  scripts/run-voice.sh --rehearse"
     fi
 else

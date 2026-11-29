@@ -50,6 +50,13 @@ wrist_roll = 0.1
 # scene. It ends at 2.16 +/- 0.39 by itself.
 
 # ---------------------------------------------------------------- grasp sensing
+# OPTIONAL, AND OFF. The demo is graded by people: someone says "good" or "it dropped
+# it" and `mark` writes it down. That is the only grader the run loop needs, and it is
+# the one a judge trusts, because a sensor that is confidently wrong in front of them
+# is worse than no sensor at all.
+#
+# What follows is an extra, not a dependency. Leave `enabled = false` unless you have
+# measured it on your own arm and watched it agree with you several times running.
 # The gripper doubles as a grasp sensor: commanded shut on nothing it reaches its
 # closed value, shut on an object the jaws are held apart and it reads higher. That
 # lets a rollout grade itself instead of waiting for someone to remember to say
@@ -114,6 +121,10 @@ shoulder_lift = -102.3
 elbow_flex = 96.0
 
 # ---------------------------------------------------------------- cube tower vision
+# OPTIONAL, AND OFF, for the same reason as [grasp] above: people grade this demo.
+# The camera is still worth having as a thing the robot can be ASKED to do -- "did you
+# build it right?" reads the colours back -- which is `verify_stack`, and that works
+# whether or not automatic grading is on.
 # The cube task is the one task with a visually checkable goal state: the cubes are
 # different colours, so the result is machine-readable. That makes "the colours are in
 # the order you asked for" real proof of success -- unlike the gripper, which is only

@@ -117,9 +117,18 @@ GET sidesteps both. A body value wins over a query value of the same name.
 > Always say the `spoken` field of a tool result in your own voice rather than inventing a
 > description of what happened.
 >
-> If the person says the robot did the wrong thing, call `mark` with outcome "failure" and
-> then `retry`. If they say it went well, call `mark` with "success". Grading matters: it is
-> what your success rates are built from.
+> Whenever anyone says how a run went — "good", "nope", "it dropped it", "that one went in
+> crooked" — call `mark` and pass their words through exactly as they said them. Do not
+> decide yourself whether that counts as a success or a failure, and do not translate it
+> into "success" or "failure" first: the tool reads the phrase. If they name which run they
+> mean rather than the last one, pass `skill` and `object` too.
+>
+> Grading is the only way anything you say about your own reliability becomes true. Nothing
+> else grades you: you have no automatic judge of whether a task worked, so an ungraded run
+> stays unknown forever. When a run finishes and nobody has said anything, it is worth
+> asking once — "did that one work?" — and then letting it go.
+>
+> After a failure, offer `retry` rather than starting it unasked.
 >
 > For the cube tower, ask which order the person wants before you start — for example
 > "which colour should go at the bottom?" — and read the order back to them before moving.
@@ -153,7 +162,7 @@ Configure each as `GET`; `Body` below is the argument set, passed as query param
 | `run_skill` | `{"skill": "pick_and_box", "object": "bear"}` — natural phrasing works too: "the polar bear", "christmas tree" | start one sub-skill. `object` omitted for `push_stack` |
 | `run_sequence` | `{"sequence": "tower_from_left"}` — "from the left" works too | start a whole chain: the three-cube tower is two stacking moves plus a push, and the order is fixed in `skills.toml`, not chosen by the agent |
 | `status` | `{}` | `busy`, what is running, what is left in the plan, how the last one went |
-| `mark` | `{"outcome": "success"}` or `{"outcome": "failure", "notes": "dropped it"}` | grade the last run. Accepts good/yes/ok/correct and bad/no/wrong |
+| `mark` | `{"outcome": "no, it dropped it"}`, or `{"outcome": "good"}`, or with `{"skill": "pick_and_box", "object": "tree"}` to grade a named run | **the grading tool.** Pass the person's words through as they are — it reads whole phrases, not an enum, and negatives win ("not a success" is a failure). Grades the last finished run unless a skill or `run_id` is named |
 | `retry` | `{}` | run the last skill again |
 | `stop` | `{}` | kill the running skill |
 | `verify_stack` | `{"expected": ["red","green","blue"]}`, bottom first; `expected` optional | reads the tower's colours off the camera and compares. A match grades the last run a success |
@@ -212,6 +221,23 @@ elevenlabs agents push --agent "<agent-name>"
     "object": {"type": "string", "description": "For pick_and_box, which figurine: the polar bear, the snowman, or the Christmas tree. For stack_cube, which single move: purple first, green first, purple on green, or green on purple. Omit for push_stack."}
   },
   "required": ["skill"]
+}
+```
+
+### Example parameter schema (`mark`)
+
+This is the one that carries the demo, so give it the longest description you write.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "outcome": {"type": "string", "description": "What the person said about how the run went, in their own words - pass it through unchanged, do not translate it to success or failure yourself. Examples: 'good', 'perfect', 'no it dropped it', 'that went in crooked', 'nope'."},
+    "skill":  {"type": "string", "description": "Optional. Only when the person names which run they mean rather than the most recent one, e.g. pick_and_box."},
+    "object": {"type": "string", "description": "Optional, with skill: which object that run was about, e.g. tree."},
+    "notes":  {"type": "string", "description": "Optional. Anything else the person said about why, if it is not already in outcome."}
+  },
+  "required": ["outcome"]
 }
 ```
 

@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 from . import bridge, grasp, homing, journal, publisher, vision
-from .config import load_registry, rehearsal, setting
+from .config import _norm, load_registry, rehearsal, setting
 from .executor import SkillRunner
 from .planner import plan
 from .speech import count as _count, listing as _listing, said as _said
@@ -358,28 +358,105 @@ def t_last_run(body: dict) -> dict:
     return {"ok": True, "runs": rows, "spoken": spoken}
 
 
+# What a person actually says when they grade a robot. The agent passes along
+# roughly what it heard rather than a clean enum, so "nope, it dropped it" has to
+# land as a failure instead of a request to rephrase -- a judge should never have to
+# say it twice.
+#
+# Negative words are checked FIRST and win outright, because the ways of saying no
+# are mostly built out of yes: "not good", "wasn't a success", "didn't work".
+_NEGATIVE = frozenset("""
+no nope nah not wasnt werent didnt doesnt isnt wont cant never none
+bad wrong fail failed failure failing miss missed missing drop dropped
+knocked crooked askew sideways poor terrible awful rubbish nothing
+""".split())
+_POSITIVE = frozenset("""
+yes yeah yep yup ok okay fine good great success successful succeeded
+correct right perfect nice lovely excellent brilliant clean cleanly
+worked works working nailed spot bang well
+""".split())
+
+
+def _read_outcome(text: str) -> str | None:
+    """"it dropped it" -> failure. Returns None when it is genuinely unclear."""
+    words = set(_norm(text).split())
+    if not words:
+        return None
+    if words & _NEGATIVE:
+        return "failure"
+    if words & _POSITIVE:
+        return "success"
+    return None
+
+
+def _run_to_grade(body: dict) -> dict | None:
+    """Which run a grade is about.
+
+    An explicit run_id wins. Then a named skill, for "no, the tree one was wrong"
+    arriving after something else has already started. Otherwise the most recent
+    run that actually finished -- read from the JOURNAL rather than this session's
+    history, so a run started from the command line, or before this server was
+    restarted, can still be graded.
+    """
+    if run_id := body.get("run_id"):
+        return next((r for r in reversed(journal.read_all())
+                     if r.get("run_id") == run_id), None)
+    if name := (body.get("skill") or "").strip():
+        skill = REGISTRY.find(name, body.get("object"))
+        if skill is not None:
+            return next((r for r in reversed(journal.read_all())
+                         if r.get("skill") == skill.name
+                         and (r.get("object") or None) == skill.object), None)
+    return journal.last()
+
+
 def t_mark(body: dict) -> dict:
-    """'Good' / 'no, that was wrong' -- the grading that makes success rates real."""
-    outcome = str(body.get("outcome", "")).lower()
-    aliases = {"good": "success", "yes": "success", "correct": "success", "ok": "success",
-               "bad": "failure", "no": "failure", "wrong": "failure"}
-    outcome = aliases.get(outcome, outcome)
-    if outcome not in ("success", "failure"):
-        return {"ok": False, "spoken": "Tell me whether that run was a success or a failure."}
-    run_id = body.get("run_id") or (_history[-1]["run_id"] if _history else None)
-    if not run_id:
-        return {"ok": False, "spoken": "I have no run to grade yet."}
-    rec = journal.mark(run_id, outcome, str(body.get("notes", "")), graded_by="human")
+    """'Good' / 'no, that was wrong' -- the grading that makes success rates real.
+
+    This is the only grader. The gripper and the camera can also grade themselves
+    (see grasp.py and vision.py) but both ship disabled: a person saying what they
+    saw is the signal this demo runs on, and a sensor that is wrong in front of a
+    judge is worse than no sensor.
+    """
+    raw = str(body.get("outcome") or body.get("verdict") or "")
+    outcome = _read_outcome(raw)
+    if outcome is None:
+        return {"ok": False, "heard": raw,
+                "spoken": "I did not catch whether that went well. Tell me it was "
+                          "good or that it failed, and I will write it down."}
+
+    rec = _run_to_grade(body)
     if rec is None:
+        return {"ok": False, "spoken": "I have nothing on my record to grade yet."}
+
+    notes = str(body.get("notes") or "").strip()
+    # The words themselves are worth keeping when they carry more than the verdict:
+    # "it knocked the green one over" is the most useful line in the whole journal.
+    if not notes and len(raw.split()) > 2:
+        notes = raw
+    graded = journal.mark(rec["run_id"], outcome, notes, graded_by="human")
+    if graded is None:
         return {"ok": False, "spoken": "I could not find that run in my log."}
+
     # A grade is the moment a run becomes final, so publish it now rather than
     # waiting for the next poll: a judge who asks about the store straight after
     # grading should find the run they just graded in it.
     threading.Thread(target=publisher.once, args=(lambda: RUNNER.busy,),
                      daemon=True).start()
-    return {"ok": True, "run_id": run_id, "outcome": outcome,
-            "spoken": "Noted, I logged that as a success." if outcome == "success"
-                      else "Noted, I logged that as a failure."}
+
+    skill = REGISTRY.find(rec.get("skill", ""), rec.get("object"))
+    what = skill.doing if skill else _said(rec.get("skill", "that run"))
+    spoken = f"Noted. I have logged {what} as a {outcome}."
+    # Grading lands mid-run constantly, because the next skill is already going by
+    # the time anyone has an opinion on the last one. Saying which run was tagged
+    # is the difference between a judge trusting the record and wondering.
+    if RUNNER.busy:
+        current = REGISTRY.by_key(RUNNER.state()["current_skill"] or "")
+        if current is not None:
+            spoken += f" I am still {current.doing}."
+    return {"ok": True, "run_id": rec["run_id"], "outcome": outcome,
+            "skill": rec.get("skill"), "object": rec.get("object"),
+            "notes": notes, "spoken": spoken}
 
 
 def t_retry(body: dict) -> dict:

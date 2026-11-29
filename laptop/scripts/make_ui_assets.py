@@ -54,6 +54,11 @@ for green in sorted(ASSETS.glob("claw_jaw_t*_green.png")):
     print(f"{green.name} -> {target.name}")
 
 NANO = ASSETS.parent / "nano_banana"
+# Hinge of the lower jaw in px, the same points as SCENES in ui/index.html. The round hub around
+# it never moves, so it always comes from the original, never from the clean plate or the jaw.
+HUBS = {1: (510, 385), 2: (504, 394), 3: (518, 292)}
+HUB_R = 26
+yy, xx = np.mgrid[0:896, 0:1200]
 for n in (1, 2, 3):
     clean = next(iter(sorted(NANO.glob(f"nano_clean_t{n}.*"))), None)
     if clean is None:
@@ -61,10 +66,14 @@ for n in (1, 2, 3):
     orig = Image.open(ASSETS / f"scene_task{n}.jpg").convert("RGB")
     marked = np.asarray(Image.open(NANO / f"input_t{n}.png").convert("RGB")).astype(int)
     zone = (marked[..., 0] > 230) & (marked[..., 1] < 40) & (marked[..., 2] > 230)
+    hx, hy = HUBS[n]
+    off_hub = (xx - hx) ** 2 + (yy - hy) ** 2 > HUB_R ** 2
+    zone &= off_hub
     zone_img = Image.fromarray((zone * 255).astype("uint8"))
     nano = Image.open(clean).convert("RGB").resize(orig.size, Image.LANCZOS)
     # the clean plate: the original everywhere, Nano Banana only inside the (feathered) zone
     soft = zone_img.filter(ImageFilter.MaxFilter(7)).filter(ImageFilter.GaussianBlur(3))
+    soft = Image.fromarray((np.asarray(soft) * off_hub).astype("uint8"))  # feathering must not reach the hub
     plate = Image.composite(nano, orig, soft)
     plate.save(ASSETS / f"scene_task{n}_clean.jpg", quality=92)
     # the jaw: original pixels inside the zone that Nano Banana painted differently

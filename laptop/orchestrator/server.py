@@ -15,19 +15,22 @@ from __future__ import annotations
 import datetime as _dt
 import errno
 import json
+import mimetypes
 import queue as _queue
 import secrets as _secrets
 import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import bridge, grasp, homing, journal, publisher, vision
-from .config import _norm, load_registry, rehearsal, setting
+from .config import LAPTOP_DIR, _norm, load_registry, rehearsal, setting
 from .executor import SkillRunner
 from .planner import plan
 from .speech import count as _count, listing as _listing, said as _said
 
+UI_DIR = (Path(__file__).parent / "ui").resolve()
 REGISTRY = load_registry()
 RUNNER = SkillRunner(REGISTRY)
 _queue_lock = threading.Lock()
@@ -653,7 +656,51 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, RUNNER.state())
         if path.startswith("/tool/"):
             return self._dispatch()
+        if path == "/ui" or path.startswith("/ui/"):
+            return self._ui(path)
         self._send(404, {"error": "unknown path", "tools": sorted(TOOLS)})
+
+    def _ui(self, path: str) -> None:
+        """The judges' screen: read-only, and only for the browser on this laptop.
+
+        A request that came through the tunnel carries X-Forwarded-For; refusing those
+        keeps the page (and the agent id it hands out) off the public URL.
+        """
+        if self.headers.get("X-Forwarded-For"):
+            return self._send(403, {"error": "the judges' screen is local only"})
+        if path == "/ui/config":
+            return self._send(200, {"agent_id": setting("ELEVENLABS_AGENT_ID", ""),
+                                    "team": setting("TEAM", "fun-cats-east")})
+        if path == "/ui/stats":
+            # ?key=pick_and_box:bear -> that skill's success rate and its Mosaico dataset
+            key = (parse_qs(urlsplit(self.path).query).get("key") or [""])[0]
+            skill = next((s for s in REGISTRY.skills if s.key == key), None)
+            try:
+                mine = t_self_assessment({"skill": skill.name, "object": skill.object}
+                                         if skill else {})
+                return self._send(200, {"key": key, "dataset": skill.dataset if skill else None,
+                                        "self": mine, "data": t_data_report({})})
+            except Exception as exc:  # the screen must keep running without stats
+                return self._send(200, {"error": repr(exc)})
+        if path == "/ui/vision/last_stack.png":
+            return self._file(LAPTOP_DIR / "outputs" / "vision" / "last_stack.png")
+        rel = path.removeprefix("/ui").lstrip("/") or "index.html"
+        target = (UI_DIR / rel).resolve()
+        if not target.is_relative_to(UI_DIR):
+            return self._send(404, {"error": "unknown path"})
+        self._file(target)
+
+    def _file(self, target: Path) -> None:
+        if not target.is_file():
+            return self._send(404, {"error": "not found"})
+        body = target.read_bytes()
+        ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
 
     def do_POST(self) -> None:  # noqa: N802
         self._dispatch()

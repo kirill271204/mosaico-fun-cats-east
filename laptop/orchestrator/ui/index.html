@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<base href="/ui/">
+<title>SO Claus</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #0d1424; --panel: #141d33; --panel-2: #1b2744; --ink: #f4f1ea; --muted: #a9b3c9;
+  --red: #d8323c; --gold: #f2c14e; --green: #3fae6a; --snow: #e9f2ff;
+  --sw: 70vw; --sh: 86vh;            /* the scene area; V2/V3 use the full height */
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink);
+  font-family: Fredoka, "Avenir Next", system-ui, sans-serif; }
+body { display: grid; grid-template-columns: 70vw 30vw; }
+body[data-mode="v2"], body[data-mode="v3"] { --sh: 100vh; }
+
+/* ---------- left: scene + telemetry ---------- */
+#left { display: grid; grid-template-rows: var(--sh) 1fr; min-width: 0; }
+#stage { display: flex; align-items: center; justify-content: center; background: #05080f; overflow: hidden; }
+#frame { position: relative; height: min(var(--sh), calc(var(--sw) * 0.75)); aspect-ratio: 4 / 3; overflow: hidden; }
+#frame > * { position: absolute; inset: 0; width: 100%; height: 100%; }
+#frame img { object-fit: contain; display: block; user-select: none; -webkit-user-drag: none; }
+.hidden { display: none !important; }
+
+/* lights: brightened copies of the scene, masked to the bulbs, out of phase */
+.lights { mix-blend-mode: screen; filter: brightness(1.9) saturate(1.6); opacity: 0;
+  -webkit-mask-size: 100% 100%; mask-size: 100% 100%; animation: twinkle 2.4s ease-in-out infinite; }
+.lights.g1 { animation-delay: -.8s; } .lights.g2 { animation-delay: -1.6s; }
+@keyframes twinkle { 0%,100% { opacity: .05; } 50% { opacity: .95; } }
+
+/* T1 conveyor: a glint running along the front rail */
+#belt { clip-path: polygon(48.9% 61%, 100% 89%, 100% 95%, 49.2% 64.7%); mix-blend-mode: screen; opacity: .55;
+  background: repeating-linear-gradient(105deg, transparent 0 7%, rgba(255,240,200,.55) 8%, transparent 9.5%);
+  background-size: 200% 100%; animation: belt 2.2s linear infinite; }
+@keyframes belt { from { background-position: 0 0; } to { background-position: -27% 0; } }
+
+/* T2 gauges glow while busy */
+#gauges { mix-blend-mode: screen; opacity: 0; transition: opacity .4s;
+  background: radial-gradient(circle at 4.6% 21.5%, rgba(120,220,255,.75), transparent 4%),
+              radial-gradient(circle at 10.2% 23%, rgba(120,220,255,.75), transparent 3.5%); }
+body.busy #gauges { opacity: 1; animation: gauge .5s steps(2) infinite; }
+@keyframes gauge { 50% { opacity: .45; } }
+
+/* T3 sky */
+#aurora { mix-blend-mode: screen; pointer-events: none;
+  background: radial-gradient(ellipse 30% 14% at 62% 14%, rgba(80,255,190,.38), transparent 70%),
+              radial-gradient(ellipse 18% 9% at 80% 10%, rgba(120,190,255,.30), transparent 70%),
+              radial-gradient(circle at 81.5% 10.6%, rgba(255,255,230,.55), transparent 4.5%);
+  animation: aurora 7s ease-in-out infinite alternate; }
+@keyframes aurora { from { opacity: .35; transform: translateX(-1%); } to { opacity: 1; transform: translateX(1.2%); } }
+
+/* the claw: rotating jaw sprite when present, a voice-driven glow otherwise */
+#jaw { transform-origin: var(--px) var(--py); will-change: transform; }
+#glow { pointer-events: none; mix-blend-mode: screen; opacity: 0;
+  background: radial-gradient(circle at var(--gx) var(--gy), rgba(255,214,120,.95), rgba(255,120,60,.35) 5%, transparent 11%); }
+
+/* T1 Mosaico banner */
+#banner { inset: auto 3% auto 3% !important; top: 3% !important; height: auto !important; width: auto !important;
+  display: flex; gap: 2.2vw; align-items: center; padding: 1.1vh 1.6vw; border-radius: 18px;
+  background: rgba(10,16,32,.82); border: 2px solid rgba(242,193,78,.7); box-shadow: 0 10px 40px rgba(0,0,0,.45);
+  backdrop-filter: blur(6px); transform: translateY(-140%); transition: transform .5s cubic-bezier(.2,.9,.3,1.2); }
+#banner.show { transform: none; }
+#banner .tag { font-weight: 700; color: var(--gold); letter-spacing: .08em; font-size: 1.3vw; }
+#banner .big { font-size: 3.1vw; font-weight: 700; line-height: 1; }
+#banner .lbl { font-size: 1.05vw; color: var(--muted); }
+#banner .src { font-size: 1.1vw; color: var(--muted); margin-left: auto; text-align: right; }
+
+/* verdict card */
+#verdict { inset: auto !important; left: 50% !important; top: 50% !important; width: auto !important; height: auto !important;
+  transform: translate(-50%,-50%) scale(.6); opacity: 0; transition: all .35s cubic-bezier(.2,.9,.3,1.3);
+  padding: 2vh 3vw; border-radius: 24px; font-size: 3.4vw; font-weight: 700; text-align: center;
+  box-shadow: 0 20px 60px rgba(0,0,0,.5); pointer-events: none; }
+#verdict.show { opacity: 1; transform: translate(-50%,-50%) scale(1); }
+#verdict.ok { background: var(--green); } #verdict.bad { background: var(--red); }
+
+#strip { display: grid; grid-template-columns: 1.2fr 1.6fr auto auto; gap: 1.2vw; align-items: center;
+  padding: 0 1.4vw; background: linear-gradient(180deg, var(--panel), var(--bg)); border-top: 2px solid rgba(242,193,78,.35); min-height: 0; }
+body[data-mode="v2"] #strip, body[data-mode="v3"] #strip { display: none; }
+.cell { min-width: 0; }
+.cell .k { font-size: .95vw; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; }
+.cell .v { font-size: 1.6vw; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dot { display: inline-block; width: .8vw; height: .8vw; border-radius: 50%; background: #666; margin-right: .5vw; vertical-align: middle; }
+.dot.on { background: var(--green); box-shadow: 0 0 12px var(--green); } .dot.busy { background: var(--gold); box-shadow: 0 0 12px var(--gold); }
+#thumb { height: 10vh; aspect-ratio: 4/3; object-fit: cover; border-radius: 10px; border: 2px solid rgba(255,255,255,.2); }
+.btns { display: grid; grid-template-columns: repeat(4, auto); gap: .4vw; }
+.btns button { font: inherit; font-size: .9vw; color: var(--muted); background: var(--panel-2); border: 1px solid rgba(255,255,255,.12);
+  border-radius: 8px; padding: .4vh .6vw; cursor: pointer; }
+.btns button.on { color: var(--ink); border-color: var(--gold); }
+
+/* ---------- right: SO Claus ---------- */
+#right { display: grid; grid-template-rows: auto auto 1fr; height: 100vh; min-width: 0;
+  background: radial-gradient(120% 60% at 50% 0%, #22305a 0%, var(--panel) 55%, var(--bg) 100%); border-left: 2px solid rgba(242,193,78,.25); }
+#orbBox { display: grid; place-items: center; padding: 4vh 0 1vh; }
+#orb { width: 15vw; height: 15vw; border-radius: 50%; cursor: pointer;
+  background: radial-gradient(circle at 35% 30%, #fff6d8 0%, var(--gold) 22%, var(--red) 62%, #5a0f1c 100%);
+  box-shadow: 0 0 calc(2vw + var(--v, 0) * 6vw) rgba(242,120,60, calc(.35 + var(--v, 0) * .6));
+  transform: scale(calc(1 + var(--v, 0) * .18)); transition: filter .4s; }
+body.listening #orb { background: radial-gradient(circle at 35% 30%, #eafff1 0%, #8be0aa 22%, var(--green) 62%, #0d3a22 100%);
+  box-shadow: 0 0 calc(2vw + var(--v, 0) * 6vw) rgba(63,174,106, calc(.35 + var(--v, 0) * .6)); }
+body.offline #orb { filter: grayscale(.85) brightness(.7); }
+#who { text-align: center; padding-bottom: 1.2vh; }
+#who .name { font-size: 2.4vw; font-weight: 700; } #who .sub { color: var(--muted); font-size: 1.1vw; }
+#who .hint { color: var(--gold); font-size: 1vw; margin-top: .6vh; min-height: 1.4em; }
+#chat { overflow-y: auto; padding: 1vh 1.2vw 3vh; display: flex; flex-direction: column; gap: 1.2vh; scroll-behavior: smooth;
+  -webkit-mask-image: linear-gradient(transparent 0, #000 6%); mask-image: linear-gradient(transparent 0, #000 6%); }
+.msg { max-width: 92%; padding: 1.1vh 1vw; border-radius: 18px; font-size: 1.45vw; line-height: 1.3; animation: pop .25s ease-out; }
+.msg.agent { align-self: flex-start; background: #f6efe0; color: #2a1a10; border-bottom-left-radius: 4px; }
+.msg.user { align-self: flex-end; background: var(--panel-2); border: 1px solid rgba(255,255,255,.14); border-bottom-right-radius: 4px; }
+.msg .who { display: block; font-size: .85vw; font-weight: 700; opacity: .65; margin-bottom: .3vh; }
+@keyframes pop { from { transform: translateY(8px); opacity: 0; } }
+#widgetBox { display: grid; place-items: center; height: 100%; }
+
+/* debug bar (D) */
+#debug { position: fixed; left: 1vw; bottom: 1vh; z-index: 9; display: flex; gap: .5vw; flex-wrap: wrap; max-width: 68vw;
+  padding: .8vh .8vw; border-radius: 12px; background: rgba(0,0,0,.8); border: 1px dashed var(--gold); }
+#debug button { font: inherit; font-size: .9vw; padding: .4vh .7vw; border-radius: 8px; border: 0; cursor: pointer; }
+</style>
+</head>
+<body data-mode="v1" class="offline">
+<main id="left">
+  <section id="stage">
+    <div id="frame">
+      <img id="scene" alt="SO Claus workshop scene">
+      <img id="jaw" class="hidden" alt="">
+      <img class="lights g0" alt=""><img class="lights g1" alt=""><img class="lights g2" alt="">
+      <div id="belt" class="hidden"></div>
+      <div id="gauges" class="hidden"></div>
+      <div id="aurora" class="hidden"></div>
+      <canvas id="snow" class="hidden"></canvas>
+      <div id="glow"></div>
+      <div id="banner">
+        <div><div class="tag">MOSAICO</div><div class="lbl">training data</div></div>
+        <div><div class="big" id="bDemos">–</div><div class="lbl">demonstrations</div></div>
+        <div><div class="big" id="bRate">–</div><div class="lbl">recent successes</div></div>
+        <div class="src"><div id="bSkill">–</div><div id="bSet">–</div></div>
+      </div>
+      <div id="verdict"></div>
+    </div>
+  </section>
+  <footer id="strip">
+    <div class="cell"><div class="k">Now</div><div class="v"><span class="dot" id="dot"></span><span id="sSkill">idle</span></div></div>
+    <div class="cell"><div class="k">Mosaico</div><div class="v" id="sData">–</div></div>
+    <img id="thumb" class="hidden" alt="last tower check">
+    <div class="btns">
+      <button data-scene="1">1</button><button data-scene="2">2</button><button data-scene="3">3</button><button id="bAuto">AUTO</button>
+      <button data-mode="v1">V1</button><button data-mode="v2">V2</button><button data-mode="v3">V3</button><button id="bDbg">D</button>
+    </div>
+  </footer>
+</main>
+<aside id="right">
+  <div id="orbBox"><div id="orb" title="Click or press S to wake SO Claus"></div></div>
+  <div id="who"><div class="name">SO Claus</div><div class="sub">Any Language</div><div class="hint" id="hint">press S to wake me up</div></div>
+  <div id="chat"></div>
+</aside>
+<div id="debug" class="hidden">
+  <button id="dTalk">Simula parlato</button>
+  <button data-busy="pick_and_box:bear">Busy T1</button><button data-busy="place_on_rack">Busy T2</button>
+  <button data-busy="stack_cube:purple_on_green">Busy T3</button><button data-busy="push_stack">Push T3</button>
+  <button data-out="success">Success</button><button data-out="failure">Oops</button>
+</div>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------- config
+// Scene geometry in % of the 1200x896 images: claw pivot (jaw rotation) and glow centre.
+const SCENES = {
+  1: { px: "42.5%", py: "43%", gx: "50%", gy: "50%", lights: true },
+  2: { px: "42%",   py: "44%", gx: "49.5%", gy: "52%", lights: true },
+  3: { px: "43.5%", py: "32.5%", gx: "50.5%", gy: "37%", lights: false },
+};
+const SFX = ["wake", "jingle", "drumroll", "success", "oops"];
+const params = new URLSearchParams(location.search);
+const MODE = ["v1", "v2", "v3"].includes(params.get("mode")) ? params.get("mode") : "v1";
+const LIVE = MODE !== "v3";   // V3: no polling, no audio analysis, no animation
+document.body.dataset.mode = MODE;
+
+const $ = (s) => document.querySelector(s);
+const ui = { scene: +params.get("scene") || 1, auto: true, jaw: {}, busy: false, mock: null,
+             lastSkill: null, lastRunId: null, lastOutcome: null, conv: null, fakeTalkUntil: 0, vol: 0 };
+
+// ---------------------------------------------------------------- assets
+const img = (src) => new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; });
+const sounds = {};
+async function preload() {
+  const jobs = [1, 2, 3].map((n) => img(`assets/scene_task${n}.jpg`));
+  if (LIVE) {
+    for (const n of [1, 2, 3]) {
+      // the talking jaw needs both layers; without them the claw glows instead
+      jobs.push(Promise.all([img(`assets/scene_task${n}_clean.jpg`), img(`assets/claw_jaw_t${n}.png`)])
+        .then(([c, j]) => { if (c && j) ui.jaw[n] = true; }));
+    }
+    for (const s of SFX) { const a = new Audio(`sfx/sfx_${s}.mp3`); a.preload = "auto"; sounds[s] = a; }
+  }
+  await Promise.all(jobs);
+}
+let actx = null;
+function beep(freq) {  // shortcut: stand-in when an sfx file is missing, replace by dropping the mp3 in sfx/
+  try { actx = actx || new AudioContext(); const o = actx.createOscillator(), g = actx.createGain();
+    o.frequency.value = freq; g.gain.setValueAtTime(.08, actx.currentTime); g.gain.exponentialRampToValueAtTime(.0001, actx.currentTime + .25);
+    o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + .25); } catch (_) {}
+}
+function sfx(name) {
+  if (!LIVE) return;
+  const a = sounds[name];
+  if (a && a.readyState >= 2) { a.currentTime = 0; a.play().catch(() => {}); }
+  else beep({ wake: 660, jingle: 990, drumroll: 220, success: 1320, oops: 180 }[name]);
+}
+
+// ---------------------------------------------------------------- scene
+function setScene(n) {
+  ui.scene = n;
+  const s = SCENES[n], jaw = LIVE && !!ui.jaw[n];
+  $("#scene").src = jaw ? `assets/scene_task${n}_clean.jpg` : `assets/scene_task${n}.jpg`;
+  $("#jaw").classList.toggle("hidden", !jaw);
+  if (jaw) $("#jaw").src = `assets/claw_jaw_t${n}.png`;
+  const f = $("#frame").style;
+  f.setProperty("--px", s.px); f.setProperty("--py", s.py); f.setProperty("--gx", s.gx); f.setProperty("--gy", s.gy);
+  document.querySelectorAll(".lights").forEach((el, g) => {
+    const on = LIVE && s.lights;
+    el.classList.toggle("hidden", !on);
+    if (on) { el.src = `assets/scene_task${n}.jpg`; const m = `url(assets/lights_t${n}_${g}.png)`; el.style.webkitMaskImage = m; el.style.maskImage = m; }
+  });
+  $("#belt").classList.toggle("hidden", !(LIVE && n === 1));
+  $("#gauges").classList.toggle("hidden", !(LIVE && n === 2));
+  $("#aurora").classList.toggle("hidden", !(LIVE && n === 3));
+  $("#snow").classList.toggle("hidden", !(LIVE && n === 3));
+  $("#glow").classList.toggle("hidden", !LIVE || jaw);
+  document.querySelectorAll("[data-scene]").forEach((b) => b.classList.toggle("on", +b.dataset.scene === n));
+}
+const sceneFor = (skill) => !skill ? null : skill.startsWith("pick_and_box") ? 1
+  : skill.startsWith("place_on_rack") ? 2 : /^(stack_cube|push_stack)/.test(skill) ? 3 : null;
+
+// snow (T3)
+const flakes = Array.from({ length: 140 }, () => ({ x: Math.random(), y: Math.random(), r: .6 + Math.random() * 2.2, s: .0006 + Math.random() * .0016, w: Math.random() * 6 }));
+function drawSnow(t) {
+  const c = $("#snow"); if (c.classList.contains("hidden")) return;
+  const w = c.clientWidth, h = c.clientHeight; if (c.width !== w) { c.width = w; c.height = h; }
+  const g = c.getContext("2d"); g.clearRect(0, 0, w, h); g.fillStyle = "rgba(255,255,255,.85)";
+  for (const f of flakes) {
+    f.y += f.s; if (f.y > 1.02) { f.y = -.02; f.x = Math.random(); }
+    g.beginPath(); g.arc((f.x + Math.sin(t / 1400 + f.w) * .006) * w, f.y * h, f.r * w / 900, 0, 6.3); g.fill();
+  }
+}
+
+// ---------------------------------------------------------------- voice level -> orb, jaw, glow
+function level() {
+  let v = 0;
+  if (ui.conv) { try { v = Math.max(ui.conv.getOutputVolume(), ui.conv.getInputVolume() * .5); } catch (_) {} }
+  if (performance.now() < ui.fakeTalkUntil) v = Math.max(v, .35 + .35 * Math.abs(Math.sin(performance.now() / 90)) * Math.random());
+  return Math.min(1, v * 1.6);
+}
+function frame(t) {
+  ui.vol += (level() - ui.vol) * .35;           // smooth, so the jaw does not jitter
+  document.body.style.setProperty("--v", ui.vol.toFixed(3));
+  $("#jaw").style.transform = `rotate(${(ui.vol * 18).toFixed(2)}deg)`;
+  $("#glow").style.opacity = (ui.vol * 1.1).toFixed(3);
+  drawSnow(t);
+  requestAnimationFrame(frame);
+}
+
+// ---------------------------------------------------------------- server state
+async function getJSON(url, ms = 2500) {
+  const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), ms);
+  try { const r = await fetch(url, { signal: ctl.signal, cache: "no-store" }); return r.ok ? await r.json() : null; }
+  catch (_) { return null; } finally { clearTimeout(tm); }
+}
+const pretty = (k) => (k || "").replace(/[:_]/g, " ").replace(/\bpick and box\b/, "pack").trim();
+async function poll() {
+  const real = await getJSON("/state", 1500);
+  const st = ui.mock && performance.now() < ui.mock.until ? ui.mock.state : real;
+  document.body.classList.toggle("offline", !real && !ui.mock);
+  if (st) applyState(st);
+  setTimeout(poll, 450);
+}
+function applyState(st) {
+  const skill = st.busy ? st.current_skill : null;
+  ui.busy = !!st.busy; document.body.classList.toggle("busy", ui.busy);
+  $("#dot").className = "dot " + (ui.busy ? "busy" : "on");
+  $("#sSkill").textContent = skill ? pretty(skill) : "ready";
+  if (skill && skill !== ui.lastSkill) {            // a skill just started
+    sfx(skill.startsWith("push_stack") ? "drumroll" : "jingle");
+    const n = sceneFor(skill); if (ui.auto && n && n !== ui.scene) setScene(n);
+    loadStats(skill);
+  }
+  ui.lastSkill = skill;
+  $("#banner").classList.toggle("show", !!skill && skill.startsWith("pick_and_box") && MODE === "v1");
+  const run = st.last_run;
+  if (run && run.run_id) {
+    const changed = run.run_id !== ui.lastRunId || run.outcome !== ui.lastOutcome;
+    if (changed && ui.lastRunId !== null && (run.outcome === "success" || run.outcome === "failure")) verdict(run.outcome);
+    if (changed && ui.scene === 3) $("#thumb").src = "vision/last_stack.png?t=" + Date.now();
+    ui.lastRunId = run.run_id; ui.lastOutcome = run.outcome;
+  }
+}
+function verdict(outcome) {
+  const ok = outcome === "success", v = $("#verdict");
+  sfx(ok ? "success" : "oops");
+  v.textContent = ok ? "Ho-ho-ho! Done!" : "Oops! Retry?"; v.className = "show " + (ok ? "ok" : "bad");
+  clearTimeout(ui.vt); ui.vt = setTimeout(() => (v.className = ""), 2600);
+}
+async function loadStats(key) {
+  const s = await getJSON("/ui/stats?key=" + encodeURIComponent(key || ""), 4000);
+  if (!s || s.error) return;
+  const me = s.self && s.self.stats, d = s.data || {};
+  const row = d.skills && s.dataset ? d.skills[s.dataset] : null;
+  $("#bDemos").textContent = row ? row.episodes : "–";
+  $("#bRate").textContent = me && me.graded ? `${me.successes}/${me.graded}` : "–";
+  $("#bSkill").textContent = pretty(key); $("#bSet").textContent = s.dataset ? `dataset ${s.dataset}` : "";
+  if (d.ok) $("#sData").textContent = `${d.ours} of our episodes · ${d.share_pct}% of ${d.store_episodes} shared`;
+}
+$("#thumb").onload = () => $("#thumb").classList.toggle("hidden", ui.scene !== 3);
+$("#thumb").onerror = () => $("#thumb").classList.add("hidden");
+
+// ---------------------------------------------------------------- transcript
+function say(role, text) {
+  if (!text) return;
+  const chat = $("#chat"), m = document.createElement("div");
+  m.className = "msg " + role;
+  m.innerHTML = `<span class="who"></span>`; m.firstChild.textContent = role === "agent" ? "SO Claus" : "Team";
+  m.append(text); chat.append(m);
+  while (chat.children.length > 30) chat.firstChild.remove();
+  chat.scrollTop = chat.scrollHeight;
+}
+
+// ---------------------------------------------------------------- ElevenLabs
+let agentId = "";
+async function toggleVoice() {
+  if (ui.conv) { const c = ui.conv; ui.conv = null; await c.endSession().catch(() => {}); hint("press S to wake me up"); return; }
+  if (!agentId) { hint("no ELEVENLABS_AGENT_ID: press D to test"); return; }
+  if (!window.ElevenLabsClient) { hint("voice library failed to load"); return; }
+  hint("waking up…");
+  try {
+    await navigator.mediaDevices.getUserMedia({ audio: true });
+    ui.conv = await ElevenLabsClient.Conversation.startSession({
+      agentId,
+      onConnect: () => { hint("listening — any language"); sfx("wake"); },
+      onDisconnect: () => { ui.conv = null; hint("press S to wake me up"); },
+      onError: (msg) => hint("voice error: " + msg),
+      onMessage: ({ message, role, source }) => say((role || source) === "user" ? "user" : "agent", message),
+      onModeChange: ({ mode }) => document.body.classList.toggle("listening", mode === "listening"),
+    });
+  } catch (e) { ui.conv = null; hint("could not start: " + (e && e.message || e)); }
+}
+const hint = (t) => ($("#hint").textContent = t);
+
+// ---------------------------------------------------------------- mock / debug (D)
+function mockBusy(skill) {
+  ui.mock = { until: performance.now() + 6000, state: { busy: true, current_skill: skill, last_run: { run_id: ui.lastRunId || "mock0", outcome: ui.lastOutcome } } };
+  if (!agentId) loadStatsMock(skill);
+}
+function loadStatsMock(key) {
+  $("#bDemos").textContent = "70"; $("#bRate").textContent = "8/10";
+  $("#bSkill").textContent = pretty(key); $("#bSet").textContent = "dataset (mock)";
+}
+function mockOutcome(outcome) {
+  ui.mock = { until: performance.now() + 1500, state: { busy: false, current_skill: null, last_run: { run_id: "mock" + Date.now(), outcome } } };
+  if (ui.lastRunId === null) ui.lastRunId = "mock-start";
+}
+const LINES = ["Ho-ho-ho! Packing the polar bear, coming right up!", "By Santa's elves, that tower is standing tall!", "Oops, even Santa's top arm slips. Want me to retry?"];
+$("#dTalk").onclick = () => { ui.fakeTalkUntil = performance.now() + 2800; say("agent", LINES[Math.floor(Math.random() * LINES.length)]); };
+document.querySelectorAll("[data-busy]").forEach((b) => (b.onclick = () => mockBusy(b.dataset.busy)));
+document.querySelectorAll("[data-out]").forEach((b) => (b.onclick = () => mockOutcome(b.dataset.out)));
+
+// ---------------------------------------------------------------- keys and buttons
+const goMode = (m) => { const p = new URLSearchParams(location.search); p.set("mode", m); p.set("scene", ui.scene); location.search = p; };
+function toggleAuto() { ui.auto = !ui.auto; $("#bAuto").textContent = ui.auto ? "AUTO" : "LOCK"; $("#bAuto").classList.toggle("on", ui.auto); }
+document.querySelectorAll("button[data-scene]").forEach((b) => (b.onclick = () => setScene(+b.dataset.scene)));
+document.querySelectorAll("button[data-mode]").forEach((b) => { b.classList.toggle("on", b.dataset.mode === MODE); b.onclick = () => goMode(b.dataset.mode); });
+$("#bAuto").onclick = toggleAuto; $("#bDbg").onclick = () => $("#debug").classList.toggle("hidden");
+$("#orb").onclick = toggleVoice;
+addEventListener("keydown", (e) => {
+  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if ("123".includes(k) && k) setScene(+k);
+  else if (k === "v") goMode("v1"); else if (k === "c") goMode("v2"); else if (k === "z") goMode("v3");
+  else if (k === "a" && LIVE) toggleAuto();
+  else if (k === "d" && LIVE) $("#debug").classList.toggle("hidden");
+  else if (k === "s" && LIVE) toggleVoice();
+});
+
+// ---------------------------------------------------------------- start
+(async () => {
+  const cfg = await getJSON("/ui/config", 1500);
+  agentId = (cfg && cfg.agent_id) || params.get("agent") || "";
+  await preload();
+  setScene(ui.scene); $("#bAuto").classList.add("on");
+  if (!LIVE) {   // V3: the official widget only
+    $("#right").innerHTML = '<div id="widgetBox"></div>';
+    if (agentId) {
+      const w = document.createElement("elevenlabs-convai"); w.setAttribute("agent-id", agentId); $("#widgetBox").append(w);
+      const s = document.createElement("script"); s.src = "https://unpkg.com/@elevenlabs/convai-widget-embed@0.26.0"; s.async = true; document.body.append(s);
+    } else $("#widgetBox").textContent = "Set ELEVENLABS_AGENT_ID in laptop/.env";
+    return;
+  }
+  const s = document.createElement("script"); s.src = "vendor/elevenlabs-client-1.36.1.js"; document.body.append(s);
+  requestAnimationFrame(frame); poll();
+})();
+</script>
+</body>
+</html>

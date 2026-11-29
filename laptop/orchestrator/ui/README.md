@@ -1,7 +1,9 @@
 # Judges' screen (`/ui`)
 
 A full-screen page next to the arm: the animated workshop scene on the left (70%), SO Claus on
-the right (30%: voice orb + live transcript). It is served by the same voice server, read-only,
+the right (30%): the bauble that is the agent (its brass ticks move with the voice), then the
+conversation. Everything SO Claus, the team and the robot say goes in that side log, never over
+the scene: skill started, Mosaico numbers for it, done/missed. It is served by the same voice server, read-only,
 at `http://localhost:8787/ui`. Requests that come through the tunnel are refused, so the page is
 never on the public URL.
 
@@ -35,7 +37,7 @@ never on the public URL.
 | `S` / click the orb | start or end the conversation |
 | `1` `2` `3` | scene: Task 1 workshop, Task 2 quality lab, Task 3 sleigh |
 | `A` | AUTO (the scene follows the running skill) or LOCK (only the keys change it) |
-| `V` | V1, full: scene + Mosaico banner during Task 1 + telemetry strip |
+| `V` | V1, full: scene + Mosaico lines in the log + the ledger line under the scene |
 | `C` | V2, lifeboat: scene + SO Claus only, no telemetry |
 | `Z` | V3, zero risk: static image + the official ElevenLabs widget, no polling, no animation |
 | `D` | debug bar: fake speech, fake busy skill, fake success/oops (works with no server) |
@@ -48,11 +50,11 @@ never on the public URL.
   run's outcome (success/oops card and sound), and on Task 3 the tower photo
   `outputs/vision/last_stack.png` from `verify_stack`.
 - `GET /ui/stats?key=<skill>`: the skill's recent success rate (journal) and its dataset's episode
-  count in Mosaico (`data_report`), shown in the Task 1 banner and the strip.
+  count in Mosaico (`data_report`), written as one line in the side log and in the ledger line.
 
 ## Images
 
-`assets/` holds the three 1200×896 scenes and the light masks. The talking jaw needs, per scene,
+`assets/` holds the three 1200×896 scenes and the light masks. The talking jaw needs (request text for Antigravity in [ANTIGRAVITY_SPRITES.md](ANTIGRAVITY_SPRITES.md)), per scene,
 `scene_taskN_clean.jpg` (the scene without the lower jaw) and `claw_jaw_tN_green.png` (the jaw
 alone on flat `#00FF00`). Drop them in `assets/` and run `python scripts/make_ui_assets.py`
 (from `laptop/`): it writes `claw_jaw_tN.png`, and the page switches from the voice-driven glow to

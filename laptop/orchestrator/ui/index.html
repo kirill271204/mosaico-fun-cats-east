@@ -5,160 +5,144 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <base href="/ui/">
 <title>SO Claus</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="fonts/fonts.css">
 <style>
+/* One world: the workshop in the scenes. Dark wood around the picture, cream paper for what
+   SO Claus says, Santa red and brass as the only accents. */
 :root {
-  --bg: #0d1424; --panel: #141d33; --panel-2: #1b2744; --ink: #f4f1ea; --muted: #a9b3c9;
-  --red: #d8323c; --gold: #f2c14e; --green: #3fae6a; --snow: #e9f2ff;
-  --sw: 70vw; --sh: 86vh;            /* the scene area; V2/V3 use the full height */
+  --wood: #1b1410; --wood-2: #241a14; --rule: #3b2b20;
+  --paper: #f3ead8; --paper-ink: #2b1d13;
+  --text: #f0e6d4; --text-2: #cdb999;            /* secondary is tinted from the wood, never grey */
+  --red: #c8362f; --red-ink: #a32620; --pine: #4e9a72; --brass: #d6a94e;
+  --display: "Fraunces", Georgia, serif; --body: "Golos Text", "Avenir Next", system-ui, sans-serif;
+  --sw: 70vw; --sh: 86vh;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink);
-  font-family: Fredoka, "Avenir Next", system-ui, sans-serif; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--wood); color: var(--text); font-family: var(--body); }
+::selection { background: var(--brass); color: var(--paper-ink); }
+:focus-visible { outline: 2px solid var(--brass); outline-offset: 3px; }
 body { display: grid; grid-template-columns: 70vw 30vw; }
 body[data-mode="v2"], body[data-mode="v3"] { --sh: 100vh; }
+.hidden { display: none !important; }
 
-/* ---------- left: scene + telemetry ---------- */
+/* ---------------- left: the scene ---------------- */
 #left { display: grid; grid-template-rows: var(--sh) 1fr; min-width: 0; }
-#stage { display: flex; align-items: center; justify-content: center; background: #05080f; overflow: hidden; }
+#stage { display: flex; align-items: center; justify-content: center; background: var(--wood); overflow: hidden; }
 #frame { position: relative; height: min(var(--sh), calc(var(--sw) * 0.75)); aspect-ratio: 4 / 3; overflow: hidden; }
 #frame > * { position: absolute; inset: 0; width: 100%; height: 100%; }
 #frame img { object-fit: contain; display: block; user-select: none; -webkit-user-drag: none; }
-.hidden { display: none !important; }
 
-/* lights: brightened copies of the scene, masked to the bulbs, out of phase */
 .lights { mix-blend-mode: screen; filter: brightness(1.9) saturate(1.6); opacity: 0;
   -webkit-mask-size: 100% 100%; mask-size: 100% 100%; animation: twinkle 2.4s ease-in-out infinite; }
 .lights.g1 { animation-delay: -.8s; } .lights.g2 { animation-delay: -1.6s; }
-@keyframes twinkle { 0%,100% { opacity: .05; } 50% { opacity: .95; } }
-
-/* T1 conveyor: a glint running along the front rail */
-#belt { clip-path: polygon(48.9% 61%, 100% 89%, 100% 95%, 49.2% 64.7%); mix-blend-mode: screen; opacity: .55;
-  background: repeating-linear-gradient(105deg, transparent 0 7%, rgba(255,240,200,.55) 8%, transparent 9.5%);
+@keyframes twinkle { 0%, 100% { opacity: .05; } 50% { opacity: .95; } }
+#belt { clip-path: polygon(48.9% 61%, 100% 89%, 100% 95%, 49.2% 64.7%); mix-blend-mode: screen; opacity: .5;
+  background: repeating-linear-gradient(105deg, transparent 0 7%, rgba(255,240,200,.5) 8%, transparent 9.5%);
   background-size: 200% 100%; animation: belt 2.2s linear infinite; }
-@keyframes belt { from { background-position: 0 0; } to { background-position: -27% 0; } }
-
-/* T2 gauges glow while busy */
+@keyframes belt { to { background-position: -27% 0; } }
 #gauges { mix-blend-mode: screen; opacity: 0; transition: opacity .4s;
-  background: radial-gradient(circle at 4.6% 21.5%, rgba(120,220,255,.75), transparent 4%),
-              radial-gradient(circle at 10.2% 23%, rgba(120,220,255,.75), transparent 3.5%); }
+  background: radial-gradient(circle at 4.6% 21.5%, rgba(150,220,255,.7), transparent 4%),
+              radial-gradient(circle at 10.2% 23%, rgba(150,220,255,.7), transparent 3.5%); }
 body.busy #gauges { opacity: 1; animation: gauge .5s steps(2) infinite; }
 @keyframes gauge { 50% { opacity: .45; } }
-
-/* T3 sky */
-#aurora { mix-blend-mode: screen; pointer-events: none;
-  background: radial-gradient(ellipse 30% 14% at 62% 14%, rgba(80,255,190,.38), transparent 70%),
-              radial-gradient(ellipse 18% 9% at 80% 10%, rgba(120,190,255,.30), transparent 70%),
-              radial-gradient(circle at 81.5% 10.6%, rgba(255,255,230,.55), transparent 4.5%);
+#aurora { mix-blend-mode: screen;
+  background: radial-gradient(ellipse 30% 14% at 62% 14%, rgba(80,255,190,.34), transparent 70%),
+              radial-gradient(ellipse 18% 9% at 80% 10%, rgba(120,190,255,.26), transparent 70%);
   animation: aurora 7s ease-in-out infinite alternate; }
 @keyframes aurora { from { opacity: .35; transform: translateX(-1%); } to { opacity: 1; transform: translateX(1.2%); } }
-
-/* the claw: rotating jaw sprite when present, a voice-driven glow otherwise */
 #jaw { transform-origin: var(--px) var(--py); will-change: transform; }
-#glow { pointer-events: none; mix-blend-mode: screen; opacity: 0;
-  background: radial-gradient(circle at var(--gx) var(--gy), rgba(255,214,120,.95), rgba(255,120,60,.35) 5%, transparent 11%); }
 
-/* T1 Mosaico banner */
-#banner { inset: auto 3% auto 3% !important; top: 3% !important; height: auto !important; width: auto !important;
-  display: flex; gap: 2.2vw; align-items: center; padding: 1.1vh 1.6vw; border-radius: 18px;
-  background: rgba(10,16,32,.82); border: 2px solid rgba(242,193,78,.7); box-shadow: 0 10px 40px rgba(0,0,0,.45);
-  backdrop-filter: blur(6px); transform: translateY(-140%); transition: transform .5s cubic-bezier(.2,.9,.3,1.2); }
-#banner.show { transform: none; }
-#banner .tag { font-weight: 700; color: var(--gold); letter-spacing: .08em; font-size: 1.3vw; }
-#banner .big { font-size: 3.1vw; font-weight: 700; line-height: 1; }
-#banner .lbl { font-size: 1.05vw; color: var(--muted); }
-#banner .src { font-size: 1.1vw; color: var(--muted); margin-left: auto; text-align: right; }
-
-/* verdict card */
-#verdict { inset: auto !important; left: 50% !important; top: 50% !important; width: auto !important; height: auto !important;
-  transform: translate(-50%,-50%) scale(.6); opacity: 0; transition: all .35s cubic-bezier(.2,.9,.3,1.3);
-  padding: 2vh 3vw; border-radius: 24px; font-size: 3.4vw; font-weight: 700; text-align: center;
-  box-shadow: 0 20px 60px rgba(0,0,0,.5); pointer-events: none; }
-#verdict.show { opacity: 1; transform: translate(-50%,-50%) scale(1); }
-#verdict.ok { background: var(--green); } #verdict.bad { background: var(--red); }
-
-#strip { display: grid; grid-template-columns: 1.2fr 1.6fr auto auto; gap: 1.2vw; align-items: center;
-  padding: 0 1.4vw; background: linear-gradient(180deg, var(--panel), var(--bg)); border-top: 2px solid rgba(242,193,78,.35); min-height: 0; }
+/* the ledger line under the picture */
+#strip { display: grid; grid-template-columns: auto 1fr auto; gap: 2vw; align-items: center; padding: 0 2vw;
+  border-top: 1px solid var(--rule); font-size: 1.05vw; color: var(--text-2); min-height: 0; }
 body[data-mode="v2"] #strip, body[data-mode="v3"] #strip { display: none; }
-.cell { min-width: 0; }
-.cell .k { font-size: .95vw; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; }
-.cell .v { font-size: 1.6vw; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dot { display: inline-block; width: .8vw; height: .8vw; border-radius: 50%; background: #666; margin-right: .5vw; vertical-align: middle; }
-.dot.on { background: var(--green); box-shadow: 0 0 12px var(--green); } .dot.busy { background: var(--gold); box-shadow: 0 0 12px var(--gold); }
-#thumb { height: 10vh; aspect-ratio: 4/3; object-fit: cover; border-radius: 10px; border: 2px solid rgba(255,255,255,.2); }
-.btns { display: grid; grid-template-columns: repeat(4, auto); gap: .4vw; }
-.btns button { font: inherit; font-size: .9vw; color: var(--muted); background: var(--panel-2); border: 1px solid rgba(255,255,255,.12);
-  border-radius: 8px; padding: .4vh .6vw; cursor: pointer; }
-.btns button.on { color: var(--ink); border-color: var(--gold); }
+#strip b { color: var(--text); font-weight: 600; }
+#now::before { content: ""; display: inline-block; width: .55vw; height: .55vw; border-radius: 50%; margin-right: .6vw;
+  background: var(--text-2); vertical-align: .1em; }
+body.busy #now::before { background: var(--brass); } body.offline #now::before { background: var(--red); }
+#mosaico { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#keys { display: flex; gap: .35vw; align-items: center; }
+#keys kbd { font: 600 .85vw var(--body); color: var(--text-2); min-width: 1.6vw; padding: .25vh .4vw; text-align: center; cursor: pointer;
+  border: 1px solid var(--rule); border-bottom-width: 2px; border-radius: 5px; background: var(--wood-2); }
+#keys kbd.on { color: var(--paper-ink); background: var(--brass); border-color: var(--brass); }
+#keys .gap { width: .8vw; }
+#thumb { height: 9vh; aspect-ratio: 4/3; object-fit: cover; border-radius: 4px; border: 1px solid var(--rule); }
 
-/* ---------- right: SO Claus ---------- */
-#right { display: grid; grid-template-rows: auto auto 1fr; height: 100vh; min-width: 0;
-  background: radial-gradient(120% 60% at 50% 0%, #22305a 0%, var(--panel) 55%, var(--bg) 100%); border-left: 2px solid rgba(242,193,78,.25); }
-#orbBox { display: grid; place-items: center; padding: 4vh 0 1vh; }
-#orb { width: 15vw; height: 15vw; border-radius: 50%; cursor: pointer;
-  background: radial-gradient(circle at 35% 30%, #fff6d8 0%, var(--gold) 22%, var(--red) 62%, #5a0f1c 100%);
-  box-shadow: 0 0 calc(2vw + var(--v, 0) * 6vw) rgba(242,120,60, calc(.35 + var(--v, 0) * .6));
-  transform: scale(calc(1 + var(--v, 0) * .18)); transition: filter .4s; }
-body.listening #orb { background: radial-gradient(circle at 35% 30%, #eafff1 0%, #8be0aa 22%, var(--green) 62%, #0d3a22 100%);
-  box-shadow: 0 0 calc(2vw + var(--v, 0) * 6vw) rgba(63,174,106, calc(.35 + var(--v, 0) * .6)); }
-body.offline #orb { filter: grayscale(.85) brightness(.7); }
-#who { text-align: center; padding-bottom: 1.2vh; }
-#who .name { font-size: 2.4vw; font-weight: 700; } #who .sub { color: var(--muted); font-size: 1.1vw; }
-#who .hint { color: var(--gold); font-size: 1vw; margin-top: .6vh; min-height: 1.4em; }
-#chat { overflow-y: auto; padding: 1vh 1.2vw 3vh; display: flex; flex-direction: column; gap: 1.2vh; scroll-behavior: smooth;
-  -webkit-mask-image: linear-gradient(transparent 0, #000 6%); mask-image: linear-gradient(transparent 0, #000 6%); }
-.msg { max-width: 92%; padding: 1.1vh 1vw; border-radius: 18px; font-size: 1.45vw; line-height: 1.3; animation: pop .25s ease-out; }
-.msg.agent { align-self: flex-start; background: #f6efe0; color: #2a1a10; border-bottom-left-radius: 4px; }
-.msg.user { align-self: flex-end; background: var(--panel-2); border: 1px solid rgba(255,255,255,.14); border-bottom-right-radius: 4px; }
-.msg .who { display: block; font-size: .85vw; font-weight: 700; opacity: .65; margin-bottom: .3vh; }
-@keyframes pop { from { transform: translateY(8px); opacity: 0; } }
+/* ---------------- right: SO Claus, then the conversation ---------------- */
+#right { display: grid; grid-template-rows: auto auto 1fr; height: 100vh; min-width: 0; background: var(--wood-2); border-left: 1px solid var(--rule); }
+#orb { display: block; width: 100%; height: 30vh; cursor: pointer; }
+#who { padding: 0 2vw 2vh; border-bottom: 1px solid var(--rule); text-align: center; }
+#who h1 { margin: 0; font: 600 2.6vw/1 var(--display); letter-spacing: -.01em; color: var(--paper); }
+#state { margin-top: .9vh; font-size: 1.05vw; color: var(--text-2); }
+
+#log { overflow-y: auto; padding: 2.4vh 1.6vw 4vh; display: flex; flex-direction: column; gap: 1.8vh;
+  scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
+#log::-webkit-scrollbar { width: 6px; } #log::-webkit-scrollbar-thumb { background: var(--rule); border-radius: 3px; }
+.line { animation: arrive .22s cubic-bezier(.16,1,.3,1); }
+@keyframes arrive { from { opacity: 0; transform: translateY(6px); } }
+.line .who { font: italic 500 1vw var(--display); margin-bottom: .5vh; }
+/* what SO Claus says is written on a gift tag */
+.line.agent .text { background: var(--paper); color: var(--paper-ink); padding: 1.3vh 1.1vw; border-radius: 3px 10px 10px 10px;
+  box-shadow: 0 3px 10px rgba(0,0,0,.35); font-size: 1.45vw; line-height: 1.32; }
+.line.agent .who { color: var(--brass); }
+.line.user { padding-left: 2.2vw; }
+.line.user .who { color: var(--text-2); }
+.line.user .text { font-size: 1.35vw; line-height: 1.35; color: var(--text); }
+/* robot events: one quiet ruled line with a drawn mark */
+.line.event { display: flex; gap: .7vw; align-items: flex-start; font-size: 1.02vw; line-height: 1.4; color: var(--text-2);
+  padding-top: 1vh; border-top: 1px dashed var(--rule); }
+.line.event svg { flex: none; width: 1.2vw; height: 1.2vw; margin-top: .15vw; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.line.event.ok { color: #8fd0ab; } .line.event.bad { color: #f08c84; } .line.event.data { color: var(--brass); }
+.line.event b { color: var(--text); font-weight: 600; }
 #widgetBox { display: grid; place-items: center; height: 100%; }
 
-/* debug bar (D) */
-#debug { position: fixed; left: 1vw; bottom: 1vh; z-index: 9; display: flex; gap: .5vw; flex-wrap: wrap; max-width: 68vw;
-  padding: .8vh .8vw; border-radius: 12px; background: rgba(0,0,0,.8); border: 1px dashed var(--gold); }
-#debug button { font: inherit; font-size: .9vw; padding: .4vh .7vw; border-radius: 8px; border: 0; cursor: pointer; }
+#debug { position: fixed; left: 1vw; bottom: 1vh; z-index: 9; display: flex; gap: .4vw; flex-wrap: wrap; max-width: 68vw;
+  padding: .7vh .7vw; background: var(--wood); border: 1px dashed var(--brass); border-radius: 6px; }
+#debug button { font: 500 .85vw var(--body); color: var(--text); background: var(--wood-2); border: 1px solid var(--rule); border-radius: 5px; padding: .35vh .6vw; cursor: pointer; }
+
+@media (prefers-reduced-motion: reduce) {
+  .lights, #belt, #aurora, #gauges, .line { animation: none !important; }
+  #snow { display: none !important; }
+}
 </style>
 </head>
 <body data-mode="v1" class="offline">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-gift" viewBox="0 0 24 24"><rect x="3.5" y="9" width="17" height="11.5" rx="1.5"/><path d="M2.5 9h19M12 9v11.5M12 9c-2-4-6.5-4.5-6.5-2S9 9 12 9c3 0 6.5-.5 6.5-2s-4.5-2-6.5 2"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m7.5 12.3 3 3 6-6.3"/></symbol>
+  <symbol id="i-bad" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/></symbol>
+  <symbol id="i-data" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7.5" ry="2.8"/><path d="M4.5 6v6c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8V6M4.5 12v6c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-6"/></symbol>
+</svg>
 <main id="left">
   <section id="stage">
     <div id="frame">
-      <img id="scene" alt="SO Claus workshop scene">
+      <img id="scene" alt="SO Claus in the workshop">
       <img id="jaw" class="hidden" alt="">
       <img class="lights g0" alt=""><img class="lights g1" alt=""><img class="lights g2" alt="">
       <div id="belt" class="hidden"></div>
       <div id="gauges" class="hidden"></div>
       <div id="aurora" class="hidden"></div>
       <canvas id="snow" class="hidden"></canvas>
-      <div id="glow"></div>
-      <div id="banner">
-        <div><div class="tag">MOSAICO</div><div class="lbl">training data</div></div>
-        <div><div class="big" id="bDemos">–</div><div class="lbl">demonstrations</div></div>
-        <div><div class="big" id="bRate">–</div><div class="lbl">recent successes</div></div>
-        <div class="src"><div id="bSkill">–</div><div id="bSet">–</div></div>
-      </div>
-      <div id="verdict"></div>
     </div>
   </section>
   <footer id="strip">
-    <div class="cell"><div class="k">Now</div><div class="v"><span class="dot" id="dot"></span><span id="sSkill">idle</span></div></div>
-    <div class="cell"><div class="k">Mosaico</div><div class="v" id="sData">–</div></div>
-    <img id="thumb" class="hidden" alt="last tower check">
-    <div class="btns">
-      <button data-scene="1">1</button><button data-scene="2">2</button><button data-scene="3">3</button><button id="bAuto">AUTO</button>
-      <button data-mode="v1">V1</button><button data-mode="v2">V2</button><button data-mode="v3">V3</button><button id="bDbg">D</button>
+    <div id="now"><b id="nowText">Ready</b></div>
+    <div id="mosaico">Mosaico: waiting for the first skill</div>
+    <div id="keys">
+      <img id="thumb" class="hidden" alt="Last tower check from the camera">
+      <kbd data-scene="1" title="Task 1">1</kbd><kbd data-scene="2" title="Task 2">2</kbd><kbd data-scene="3" title="Task 3">3</kbd>
+      <kbd id="kAuto" title="Scene follows the running skill">A</kbd><span class="gap"></span>
+      <kbd data-mode="v1" title="Full">V</kbd><kbd data-mode="v2" title="Lifeboat">C</kbd><kbd data-mode="v3" title="Zero risk">Z</kbd>
     </div>
   </footer>
 </main>
 <aside id="right">
-  <div id="orbBox"><div id="orb" title="Click or press S to wake SO Claus"></div></div>
-  <div id="who"><div class="name">SO Claus</div><div class="sub">Any Language</div><div class="hint" id="hint">press S to wake me up</div></div>
-  <div id="chat"></div>
+  <canvas id="orb" role="button" tabindex="0" aria-label="Wake SO Claus (S)"></canvas>
+  <div id="who"><h1>SO Claus</h1><div id="state">Asleep. Press S to wake me.</div></div>
+  <div id="log" aria-live="polite"></div>
 </aside>
 <div id="debug" class="hidden">
-  <button id="dTalk">Simula parlato</button>
+  <button id="dTalk">Simula parlato</button><button id="dUser">Simula team</button>
   <button data-busy="pick_and_box:bear">Busy T1</button><button data-busy="place_on_rack">Busy T2</button>
   <button data-busy="stack_cube:purple_on_green">Busy T3</button><button data-busy="push_stack">Push T3</button>
   <button data-out="success">Success</button><button data-out="failure">Oops</button>
@@ -166,21 +150,17 @@ body.offline #orb { filter: grayscale(.85) brightness(.7); }
 
 <script>
 "use strict";
-// ---------------------------------------------------------------- config
-// Scene geometry in % of the 1200x896 images: claw pivot (jaw rotation) and glow centre.
-const SCENES = {
-  1: { px: "42.5%", py: "43%", gx: "50%", gy: "50%", lights: true },
-  2: { px: "42%",   py: "44%", gx: "49.5%", gy: "52%", lights: true },
-  3: { px: "43.5%", py: "32.5%", gx: "50.5%", gy: "37%", lights: false },
-};
+// Scene geometry in % of the 1200x896 images: where the lower jaw hinges.
+const SCENES = { 1: { px: "42.5%", py: "43%", lights: true }, 2: { px: "42%", py: "44%", lights: true }, 3: { px: "43.5%", py: "32.5%", lights: false } };
 const SFX = ["wake", "jingle", "drumroll", "success", "oops"];
 const params = new URLSearchParams(location.search);
 const MODE = ["v1", "v2", "v3"].includes(params.get("mode")) ? params.get("mode") : "v1";
 const LIVE = MODE !== "v3";   // V3: no polling, no audio analysis, no animation
 document.body.dataset.mode = MODE;
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const $ = (s) => document.querySelector(s);
-const ui = { scene: +params.get("scene") || 1, auto: true, jaw: {}, busy: false, mock: null,
+const ui = { scene: +params.get("scene") || 1, auto: true, jaw: {}, busy: false, mock: null, speaking: false, awake: false,
              lastSkill: null, lastRunId: null, lastOutcome: null, conv: null, fakeTalkUntil: 0, vol: 0 };
 
 // ---------------------------------------------------------------- assets
@@ -189,8 +169,7 @@ const sounds = {};
 async function preload() {
   const jobs = [1, 2, 3].map((n) => img(`assets/scene_task${n}.jpg`));
   if (LIVE) {
-    for (const n of [1, 2, 3]) {
-      // the talking jaw needs both layers; without them the claw glows instead
+    for (const n of [1, 2, 3]) {   // the talking jaw needs both layers
       jobs.push(Promise.all([img(`assets/scene_task${n}_clean.jpg`), img(`assets/claw_jaw_t${n}.png`)])
         .then(([c, j]) => { if (c && j) ui.jaw[n] = true; }));
     }
@@ -199,10 +178,10 @@ async function preload() {
   await Promise.all(jobs);
 }
 let actx = null;
-function beep(freq) {  // shortcut: stand-in when an sfx file is missing, replace by dropping the mp3 in sfx/
+function beep(freq) {  // shortcut: stand-in when an sfx file is missing; drop the mp3 in sfx/ to replace it
   try { actx = actx || new AudioContext(); const o = actx.createOscillator(), g = actx.createGain();
-    o.frequency.value = freq; g.gain.setValueAtTime(.08, actx.currentTime); g.gain.exponentialRampToValueAtTime(.0001, actx.currentTime + .25);
-    o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + .25); } catch (_) {}
+    o.frequency.value = freq; g.gain.setValueAtTime(.06, actx.currentTime); g.gain.exponentialRampToValueAtTime(.0001, actx.currentTime + .22);
+    o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + .22); } catch (_) {}
 }
 function sfx(name) {
   if (!LIVE) return;
@@ -218,8 +197,7 @@ function setScene(n) {
   $("#scene").src = jaw ? `assets/scene_task${n}_clean.jpg` : `assets/scene_task${n}.jpg`;
   $("#jaw").classList.toggle("hidden", !jaw);
   if (jaw) $("#jaw").src = `assets/claw_jaw_t${n}.png`;
-  const f = $("#frame").style;
-  f.setProperty("--px", s.px); f.setProperty("--py", s.py); f.setProperty("--gx", s.gx); f.setProperty("--gy", s.gy);
+  $("#frame").style.setProperty("--px", s.px); $("#frame").style.setProperty("--py", s.py);
   document.querySelectorAll(".lights").forEach((el, g) => {
     const on = LIVE && s.lights;
     el.classList.toggle("hidden", !on);
@@ -229,16 +207,15 @@ function setScene(n) {
   $("#gauges").classList.toggle("hidden", !(LIVE && n === 2));
   $("#aurora").classList.toggle("hidden", !(LIVE && n === 3));
   $("#snow").classList.toggle("hidden", !(LIVE && n === 3));
-  $("#glow").classList.toggle("hidden", !LIVE || jaw);
-  document.querySelectorAll("[data-scene]").forEach((b) => b.classList.toggle("on", +b.dataset.scene === n));
+  if (n !== 3) $("#thumb").classList.add("hidden");
+  document.querySelectorAll("kbd[data-scene]").forEach((b) => b.classList.toggle("on", +b.dataset.scene === n));
 }
 const sceneFor = (skill) => !skill ? null : skill.startsWith("pick_and_box") ? 1
   : skill.startsWith("place_on_rack") ? 2 : /^(stack_cube|push_stack)/.test(skill) ? 3 : null;
 
-// snow (T3)
 const flakes = Array.from({ length: 140 }, () => ({ x: Math.random(), y: Math.random(), r: .6 + Math.random() * 2.2, s: .0006 + Math.random() * .0016, w: Math.random() * 6 }));
 function drawSnow(t) {
-  const c = $("#snow"); if (c.classList.contains("hidden")) return;
+  const c = $("#snow"); if (c.classList.contains("hidden") || reduced) return;
   const w = c.clientWidth, h = c.clientHeight; if (c.width !== w) { c.width = w; c.height = h; }
   const g = c.getContext("2d"); g.clearRect(0, 0, w, h); g.fillStyle = "rgba(255,255,255,.85)";
   for (const f of flakes) {
@@ -247,21 +224,75 @@ function drawSnow(t) {
   }
 }
 
-// ---------------------------------------------------------------- voice level -> orb, jaw, glow
+// ---------------------------------------------------------------- SO Claus: a bauble whose brass ticks are its voice
+const TICKS = 56;
+const ticks = new Float32Array(TICKS);
+function drawOrb(t) {
+  const c = $("#orb"), dpr = devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+  if (c.width !== w * dpr) { c.width = w * dpr; c.height = h * dpr; }
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  const cx = w / 2, cy = h * .54, R = Math.min(w, h) * .26;
+  // ticks: brass while speaking, pine while listening, faint while asleep
+  const colour = !ui.awake ? "rgba(214,169,78,.28)" : ui.speaking ? "#d6a94e" : "#4e9a72";
+  g.strokeStyle = colour; g.lineCap = "round"; g.lineWidth = Math.max(2, R * .045);
+  for (let i = 0; i < TICKS; i++) {
+    const a = (i / TICKS) * Math.PI * 2 - Math.PI / 2;
+    const target = ui.vol * (.45 + .55 * Math.abs(Math.sin(i * 2.3 + t / 140)));
+    ticks[i] += (target - ticks[i]) * .3;
+    const r0 = R * 1.17, r1 = r0 + R * (.06 + ticks[i] * .42);
+    g.beginPath(); g.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0); g.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); g.stroke();
+  }
+  // cap and hook
+  g.fillStyle = "#b88a35"; g.strokeStyle = "#8a6424"; g.lineWidth = 2;
+  g.beginPath(); g.roundRect(cx - R * .2, cy - R - R * .16, R * .4, R * .2, 3); g.fill(); g.stroke();
+  g.beginPath(); g.arc(cx, cy - R - R * .24, R * .09, Math.PI, 0); g.stroke();
+  // bauble with a real offset shadow
+  g.save(); g.shadowColor = "rgba(0,0,0,.45)"; g.shadowOffsetY = R * .08; g.shadowBlur = R * .25;
+  const body = g.createRadialGradient(cx - R * .35, cy - R * .4, R * .1, cx, cy, R);
+  body.addColorStop(0, ui.awake ? "#e86a5f" : "#9c5a52"); body.addColorStop(.55, ui.awake ? "#c8362f" : "#7d3f39"); body.addColorStop(1, ui.awake ? "#7e1a17" : "#4a2522");
+  g.fillStyle = body; g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.fill(); g.restore();
+  // a cream band that swells with the voice
+  g.strokeStyle = "rgba(243,234,216,.9)"; g.lineWidth = R * (.07 + ui.vol * .05);
+  g.beginPath(); g.ellipse(cx, cy, R * .98, R * .26, 0, 0, Math.PI * 2); g.stroke();
+  // highlight
+  g.fillStyle = "rgba(255,245,230,.55)"; g.beginPath(); g.ellipse(cx - R * .38, cy - R * .45, R * .16, R * .09, -.6, 0, Math.PI * 2); g.fill();
+}
+
+// ---------------------------------------------------------------- voice level -> orb and jaw
 function level() {
   let v = 0;
-  if (ui.conv) { try { v = Math.max(ui.conv.getOutputVolume(), ui.conv.getInputVolume() * .5); } catch (_) {} }
-  if (performance.now() < ui.fakeTalkUntil) v = Math.max(v, .35 + .35 * Math.abs(Math.sin(performance.now() / 90)) * Math.random());
+  if (ui.conv) { try { v = ui.speaking ? ui.conv.getOutputVolume() : ui.conv.getInputVolume() * .6; } catch (_) {} }
+  if (performance.now() < ui.fakeTalkUntil) v = Math.max(v, .3 + .4 * Math.abs(Math.sin(performance.now() / 90)) * Math.random());
   return Math.min(1, v * 1.6);
 }
 function frame(t) {
-  ui.vol += (level() - ui.vol) * .35;           // smooth, so the jaw does not jitter
-  document.body.style.setProperty("--v", ui.vol.toFixed(3));
-  $("#jaw").style.transform = `rotate(${(ui.vol * 18).toFixed(2)}deg)`;
-  $("#glow").style.opacity = (ui.vol * 1.1).toFixed(3);
-  drawSnow(t);
+  ui.vol += (level() - ui.vol) * .35;
+  $("#jaw").style.transform = `rotate(${(ui.speaking || performance.now() < ui.fakeTalkUntil ? ui.vol * 18 : 0).toFixed(2)}deg)`;
+  drawOrb(t); drawSnow(t);
   requestAnimationFrame(frame);
 }
+
+// ---------------------------------------------------------------- the conversation log
+function line(kind, text, who, tone) {
+  const log = $("#log"), el = document.createElement("div");
+  el.className = `line ${kind}${tone ? " " + tone : ""}`;
+  if (kind === "event") {
+    el.innerHTML = `<svg aria-hidden="true"><use href="#i-${{ ok: "ok", bad: "bad", data: "data" }[tone] || "gift"}"/></svg><span></span>`;
+    el.lastChild.innerHTML = text;   // event text is ours, never transcript text
+  } else {
+    const w = document.createElement("div"); w.className = "who"; w.textContent = who;
+    const tx = document.createElement("div"); tx.className = "text"; tx.textContent = text;
+    el.append(w, tx);
+  }
+  log.append(el);
+  while (log.children.length > 40) log.firstChild.remove();
+  log.scrollTop = log.scrollHeight;
+}
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const pretty = (k) => (k || "").replace(/^pick_and_box:?/, "packing the ").replace(/^stack_cube:?/, "stacking ")
+  .replace(/^push_stack/, "pushing the tower").replace(/^place_on_rack:?/, "placing on the rack ").replace(/_/g, " ").trim();
+const state = (t) => ($("#state").textContent = t);
+function restState() { state(!ui.awake ? "Asleep. Press S to wake me." : ui.speaking ? "Speaking" : "Listening, in any language"); }
 
 // ---------------------------------------------------------------- server state
 async function getJSON(url, ms = 2500) {
@@ -269,7 +300,6 @@ async function getJSON(url, ms = 2500) {
   try { const r = await fetch(url, { signal: ctl.signal, cache: "no-store" }); return r.ok ? await r.json() : null; }
   catch (_) { return null; } finally { clearTimeout(tm); }
 }
-const pretty = (k) => (k || "").replace(/[:_]/g, " ").replace(/\bpick and box\b/, "pack").trim();
 async function poll() {
   const real = await getJSON("/state", 1500);
   const st = ui.mock && performance.now() < ui.mock.until ? ui.mock.state : real;
@@ -280,105 +310,97 @@ async function poll() {
 function applyState(st) {
   const skill = st.busy ? st.current_skill : null;
   ui.busy = !!st.busy; document.body.classList.toggle("busy", ui.busy);
-  $("#dot").className = "dot " + (ui.busy ? "busy" : "on");
-  $("#sSkill").textContent = skill ? pretty(skill) : "ready";
+  $("#nowText").textContent = skill ? pretty(skill).replace(/^./, (c) => c.toUpperCase()) : "Ready";
   if (skill && skill !== ui.lastSkill) {            // a skill just started
     sfx(skill.startsWith("push_stack") ? "drumroll" : "jingle");
     const n = sceneFor(skill); if (ui.auto && n && n !== ui.scene) setScene(n);
-    loadStats(skill);
+    line("event", `<b>${esc(pretty(skill).replace(/^./, (c) => c.toUpperCase()))}</b>`);
+    if (MODE === "v1") loadStats(skill);
   }
   ui.lastSkill = skill;
-  $("#banner").classList.toggle("show", !!skill && skill.startsWith("pick_and_box") && MODE === "v1");
   const run = st.last_run;
   if (run && run.run_id) {
     const changed = run.run_id !== ui.lastRunId || run.outcome !== ui.lastOutcome;
-    if (changed && ui.lastRunId !== null && (run.outcome === "success" || run.outcome === "failure")) verdict(run.outcome);
+    if (changed && ui.lastRunId !== null && (run.outcome === "success" || run.outcome === "failure")) verdict(run);
     if (changed && ui.scene === 3) $("#thumb").src = "vision/last_stack.png?t=" + Date.now();
     ui.lastRunId = run.run_id; ui.lastOutcome = run.outcome;
   }
 }
-function verdict(outcome) {
-  const ok = outcome === "success", v = $("#verdict");
+function verdict(run) {
+  const ok = run.outcome === "success";
   sfx(ok ? "success" : "oops");
-  v.textContent = ok ? "Ho-ho-ho! Done!" : "Oops! Retry?"; v.className = "show " + (ok ? "ok" : "bad");
-  clearTimeout(ui.vt); ui.vt = setTimeout(() => (v.className = ""), 2600);
+  const what = run.skill ? esc(pretty(run.skill + (run.object ? ":" + run.object : ""))) : "that one";
+  const by = run.graded_by ? ` <span>(checked by ${esc(run.graded_by)})</span>` : "";
+  line("event", ok ? `<b>Done</b>: ${what}${by}` : `<b>Missed</b>: ${what}${by}`, null, ok ? "ok" : "bad");
 }
 async function loadStats(key) {
-  const s = await getJSON("/ui/stats?key=" + encodeURIComponent(key || ""), 4000);
+  const s = ui.mock && performance.now() < ui.mock.until ? mockStats(key) : await getJSON("/ui/stats?key=" + encodeURIComponent(key || ""), 4000);
   if (!s || s.error) return;
   const me = s.self && s.self.stats, d = s.data || {};
   const row = d.skills && s.dataset ? d.skills[s.dataset] : null;
-  $("#bDemos").textContent = row ? row.episodes : "–";
-  $("#bRate").textContent = me && me.graded ? `${me.successes}/${me.graded}` : "–";
-  $("#bSkill").textContent = pretty(key); $("#bSet").textContent = s.dataset ? `dataset ${s.dataset}` : "";
-  if (d.ok) $("#sData").textContent = `${d.ours} of our episodes · ${d.share_pct}% of ${d.store_episodes} shared`;
+  const parts = [];
+  if (row) parts.push(`<b>${row.episodes}</b> demonstrations in <b>${esc(s.dataset)}</b>`);
+  if (me && me.graded) parts.push(`${me.successes} of the last ${me.graded} runs worked`);
+  if (parts.length) line("event", "From Mosaico: " + parts.join("; ") + ".", null, "data");
+  if (d.ok) $("#mosaico").innerHTML = `Mosaico: <b>${d.ours}</b> of our episodes, ${d.share_pct}% of the <b>${d.store_episodes}</b> every team shared`;
 }
 $("#thumb").onload = () => $("#thumb").classList.toggle("hidden", ui.scene !== 3);
 $("#thumb").onerror = () => $("#thumb").classList.add("hidden");
 
-// ---------------------------------------------------------------- transcript
-function say(role, text) {
-  if (!text) return;
-  const chat = $("#chat"), m = document.createElement("div");
-  m.className = "msg " + role;
-  m.innerHTML = `<span class="who"></span>`; m.firstChild.textContent = role === "agent" ? "SO Claus" : "Team";
-  m.append(text); chat.append(m);
-  while (chat.children.length > 30) chat.firstChild.remove();
-  chat.scrollTop = chat.scrollHeight;
-}
-
 // ---------------------------------------------------------------- ElevenLabs
 let agentId = "";
 async function toggleVoice() {
-  if (ui.conv) { const c = ui.conv; ui.conv = null; await c.endSession().catch(() => {}); hint("press S to wake me up"); return; }
-  if (!agentId) { hint("no ELEVENLABS_AGENT_ID: press D to test"); return; }
-  if (!window.ElevenLabsClient) { hint("voice library failed to load"); return; }
-  hint("waking up…");
+  if (ui.conv) { const c = ui.conv; ui.conv = null; await c.endSession().catch(() => {}); return; }
+  if (!agentId) { state("No ELEVENLABS_AGENT_ID in laptop/.env. D opens the test bar."); return; }
+  if (!window.ElevenLabsClient) { state("The voice library did not load. Reload the page."); return; }
+  state("Waking up…");
   try {
     await navigator.mediaDevices.getUserMedia({ audio: true });
     ui.conv = await ElevenLabsClient.Conversation.startSession({
       agentId,
-      onConnect: () => { hint("listening — any language"); sfx("wake"); },
-      onDisconnect: () => { ui.conv = null; hint("press S to wake me up"); },
-      onError: (msg) => hint("voice error: " + msg),
-      onMessage: ({ message, role, source }) => say((role || source) === "user" ? "user" : "agent", message),
-      onModeChange: ({ mode }) => document.body.classList.toggle("listening", mode === "listening"),
+      onConnect: () => { ui.awake = true; sfx("wake"); restState(); },
+      onDisconnect: () => { ui.conv = null; ui.awake = ui.speaking = false; restState(); },
+      onError: (msg) => state("Voice error: " + msg),
+      onMessage: ({ message, role, source }) => ((role || source) === "user" ? line("user", message, "Team") : line("agent", message, "SO Claus")),
+      onModeChange: ({ mode }) => { ui.speaking = mode === "speaking"; restState(); },
     });
-  } catch (e) { ui.conv = null; hint("could not start: " + (e && e.message || e)); }
+  } catch (e) { ui.conv = null; state("Could not start the microphone: " + (e && e.message || e)); }
 }
-const hint = (t) => ($("#hint").textContent = t);
 
-// ---------------------------------------------------------------- mock / debug (D)
+// ---------------------------------------------------------------- test bar (D): works with no server and no agent
+function mockStats(key) {
+  return { dataset: key.startsWith("pick_and_box") ? "bear_horizontal" : "stack_purple_on_green",
+           self: { stats: { graded: 10, successes: 8 } }, data: { ok: true, ours: 412, share_pct: 9, store_episodes: 4630, skills: { bear_horizontal: { episodes: 70 }, stack_purple_on_green: { episodes: 40 } } } };
+}
 function mockBusy(skill) {
   ui.mock = { until: performance.now() + 6000, state: { busy: true, current_skill: skill, last_run: { run_id: ui.lastRunId || "mock0", outcome: ui.lastOutcome } } };
-  if (!agentId) loadStatsMock(skill);
-}
-function loadStatsMock(key) {
-  $("#bDemos").textContent = "70"; $("#bRate").textContent = "8/10";
-  $("#bSkill").textContent = pretty(key); $("#bSet").textContent = "dataset (mock)";
 }
 function mockOutcome(outcome) {
-  ui.mock = { until: performance.now() + 1500, state: { busy: false, current_skill: null, last_run: { run_id: "mock" + Date.now(), outcome } } };
   if (ui.lastRunId === null) ui.lastRunId = "mock-start";
+  ui.mock = { until: performance.now() + 1500, state: { busy: false, current_skill: null,
+    last_run: { run_id: "mock" + Date.now(), outcome, skill: "pick_and_box", object: "bear", graded_by: outcome === "success" ? "human" : "gripper" } } };
 }
-const LINES = ["Ho-ho-ho! Packing the polar bear, coming right up!", "By Santa's elves, that tower is standing tall!", "Oops, even Santa's top arm slips. Want me to retry?"];
-$("#dTalk").onclick = () => { ui.fakeTalkUntil = performance.now() + 2800; say("agent", LINES[Math.floor(Math.random() * LINES.length)]); };
+const LINES = ["Ho-ho-ho! The polar bear is going in the box right now.", "By Santa's elves, that tower is standing tall!", "Oops, even Santa's top arm slips. Want me to try again?"];
+$("#dTalk").onclick = () => { ui.awake = true; ui.fakeTalkUntil = performance.now() + 2800; ui.speaking = true; restState();
+  line("agent", LINES[Math.floor(Math.random() * LINES.length)], "SO Claus"); setTimeout(() => { ui.speaking = false; restState(); }, 2800); };
+$("#dUser").onclick = () => line("user", "Metti l'orso polare nella scatola, per favore.", "Team");
 document.querySelectorAll("[data-busy]").forEach((b) => (b.onclick = () => mockBusy(b.dataset.busy)));
 document.querySelectorAll("[data-out]").forEach((b) => (b.onclick = () => mockOutcome(b.dataset.out)));
 
-// ---------------------------------------------------------------- keys and buttons
+// ---------------------------------------------------------------- keys
 const goMode = (m) => { const p = new URLSearchParams(location.search); p.set("mode", m); p.set("scene", ui.scene); location.search = p; };
-function toggleAuto() { ui.auto = !ui.auto; $("#bAuto").textContent = ui.auto ? "AUTO" : "LOCK"; $("#bAuto").classList.toggle("on", ui.auto); }
-document.querySelectorAll("button[data-scene]").forEach((b) => (b.onclick = () => setScene(+b.dataset.scene)));
-document.querySelectorAll("button[data-mode]").forEach((b) => { b.classList.toggle("on", b.dataset.mode === MODE); b.onclick = () => goMode(b.dataset.mode); });
-$("#bAuto").onclick = toggleAuto; $("#bDbg").onclick = () => $("#debug").classList.toggle("hidden");
+function setAuto(on) { ui.auto = on; $("#kAuto").classList.toggle("on", on); $("#kAuto").title = on ? "AUTO: scene follows the skill" : "LOCK: only the keys change the scene"; }
+document.querySelectorAll("kbd[data-scene]").forEach((b) => (b.onclick = () => setScene(+b.dataset.scene)));
+document.querySelectorAll("kbd[data-mode]").forEach((b) => { b.classList.toggle("on", b.dataset.mode === MODE); b.onclick = () => goMode(b.dataset.mode); });
+$("#kAuto").onclick = () => setAuto(!ui.auto);
 $("#orb").onclick = toggleVoice;
+$("#orb").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleVoice(); } };
 addEventListener("keydown", (e) => {
   if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
-  if ("123".includes(k) && k) setScene(+k);
+  if (k === "1" || k === "2" || k === "3") setScene(+k);
   else if (k === "v") goMode("v1"); else if (k === "c") goMode("v2"); else if (k === "z") goMode("v3");
-  else if (k === "a" && LIVE) toggleAuto();
+  else if (k === "a" && LIVE) setAuto(!ui.auto);
   else if (k === "d" && LIVE) $("#debug").classList.toggle("hidden");
   else if (k === "s" && LIVE) toggleVoice();
 });
@@ -388,7 +410,7 @@ addEventListener("keydown", (e) => {
   const cfg = await getJSON("/ui/config", 1500);
   agentId = (cfg && cfg.agent_id) || params.get("agent") || "";
   await preload();
-  setScene(ui.scene); $("#bAuto").classList.add("on");
+  setScene(ui.scene); setAuto(true);
   if (!LIVE) {   // V3: the official widget only
     $("#right").innerHTML = '<div id="widgetBox"></div>';
     if (agentId) {

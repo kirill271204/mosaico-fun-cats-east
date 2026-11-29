@@ -34,17 +34,32 @@ da Mosaico.
 |---|---|---|---|---|
 | 1 | "Da dove hai imparato a prendere l'orso?" | "Da 70 lezioni salvate in Mosaico, 60.000 ripetizioni di studio. Nei test: 8 su 10." | Scheda dell'abilità: n. dimostrazioni, risultato nei test, nome dei dati in Mosaico | **Sì, sicuro** |
 | 2 | "Conosci gli altri robot qui?" | "In Mosaico ci sono 9 squadre e 1.400 lezioni. La squadra X ha più cubi di noi. I dati della squadra Y li ho guardati, ma la loro telecamera era diversa e li ho scartati." | Classifica/mappa delle squadre in Mosaico, con le nostre evidenziate | **Sì, sicuro** |
-| 3 | "Fammi vedere la tua prima lezione" | "Eccomi ieri alle 11, guarda che goffo. E adesso guarda qui." | **Video intero** di una vecchia dimostrazione presa da Mosaico, accanto alla telecamera dal vivo | Forse (video preparato prima, non dal vivo) |
+| 3 | "Fammi vedere la tua prima lezione" | "Eccomi ieri alle 11, guarda che goffo. E adesso guarda qui." | **La dimostrazione intera** presa da Mosaico, aperta in **Rerun** (il visualizzatore di LeRobot): video delle due telecamere + curve dei movimenti dei giunti che scorrono nel tempo, a tutto schermo, accanto al braccio dal vivo | Forse (preparata prima, non scaricata dal vivo) |
 | 4 | "Quali tue lezioni erano peggiori?" | "Tre lezioni dell'orso duravano il doppio delle altre: le abbiamo tolte." | Grafico delle durate con gli episodi scartati evidenziati | Forse |
 | 5 | "Salva questa prova nella tua memoria" | "Salvato in Mosaico. Stanotte imparerò anche da voi." | Animazione "caricamento su Mosaico" | Solo detto: il caricamento vero avviene dopo lo show |
 
 In più, durante il **Task 1** lo schermo può passare a una **vista statistiche a tutto schermo** mentre
 il braccio si muove: abilità attiva, n. dimostrazioni, risultato nei test, provenienza dei dati.
 
+## Altre cose che l'elfo sa già fare (dal sistema vocale dei compagni)
+
+Puoi usarle nel copione: esistono già.
+
+- **Si giudica da solo:** ogni prova finisce in un registro. Alla domanda "come te la cavi con
+  l'orso?" risponde con la sua percentuale di successo reale ("7 delle ultime 10").
+- **Controlla la torre con la telecamera:** riconosce i colori dei cubi e dice se la torre è
+  nell'ordine richiesto ("verde, viola, arancione: confermato").
+- **Sente se ha in mano qualcosa:** dalla posizione della pinza capisce se la presa è fallita, e lo
+  dice senza che nessuno glielo segnali.
+- **Si ferma e riprova a voce:** "stop", "riprova", "torna a casa" (posizione di partenza).
+- **Esegue richieste in fila:** "metti l'orso e poi l'albero" diventa due abilità una dopo l'altra.
+- **Dice la verità se qualcosa non va:** se Mosaico non risponde, lo dice invece di inventare.
+
 ## Cosa NON esiste (non progettarci sopra)
 
-- **Mosaico non ha un visualizzatore web suo**: lo schermo per i giudici è una nostra pagina web.
-  Puoi disegnarla come vuoi.
+- **Mosaico non ha un visualizzatore web suo**: lo schermo per i giudici è una nostra pagina web
+  (puoi disegnarla come vuoi), più Rerun per le dimostrazioni registrate.
+- Tutto gira sul **Mac** accanto al braccio: schermo per i giudici, Rerun e voce sono lì.
 - Niente domande sul "come si muoveva il braccio" (velocità, posizione dei giunti): Mosaico non
   permette di cercare questi valori.
 - Niente voci o personaggi pre-registrati: con l'elfo parliamo solo noi.

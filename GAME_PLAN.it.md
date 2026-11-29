@@ -312,6 +312,13 @@ punteggio "approccio AI e tecnico".
 
 ## 8. Piano voce: ElevenLabs ovunque
 
+> **Il sistema vocale che usiamo davvero è quello del branch `feat/voice-skill-orchestrator`**
+> (vedi i suoi `docs/ARCHITECTURE.md` e `docs/VOICE_AGENT.md`): un server HTTP di tool sul Mac
+> (`laptop/orchestrator/server.py`) che ElevenLabs raggiunge con un tunnel, il registro delle prove,
+> il controllo della torre dai colori dei cubi, il controllo della pinza e `data_report`, che
+> interroga Mosaico via ssh. Sostituisce il disegno con i client tools dei §8.1–8.2 e `voice/elf.py`.
+> Tutto gira sul Mac.
+
 ### 8.1 Architettura
 
 ```mermaid
@@ -396,18 +403,18 @@ mentre il braccio si muove, quindi è lì che il progetto diventa "bello".
 
 ### 8.6 Voce × Mosaico: cosa sa rispondere l'elfo (deciso domenica)
 
-Sono tutti nuovi endpoint del servizio `memory`. L'elfo li chiama con il tool `memory(question)` e lo
+Estendono i tool del server dei compagni (`self_assessment`, `data_report`, registro delle prove). Lo
 schermo per i giudici mostra la stessa risposta a tutto schermo. Mosaico non ha un visualizzatore web
-suo (non c'è né nell'SDK né nei documenti: chiedete al mentore), quindi il visualizzatore è il nostro
-schermo per i giudici.
+suo (non c'è né nell'SDK né nei documenti: chiedete al mentore); per i dati usiamo **Rerun**, il
+visualizzatore che LeRobot apre già con `just viz`.
 
 | # | La domanda (fatta da noi, con naturalezza) | Cosa risponde l'elfo | Come | Stato |
 |---|---|---|---|---|
-| 1 | "Da dove hai imparato?" | La provenienza esatta del modello in uso: "70 sequenze `<TEAM>_t1_bear_*`, 60.000 passi, 8 su 10 nei test" | Un piccolo file JSON per modello (filtro, sequenze, passi, risultato), scritto quando parte l'addestramento | **Entro le 13:30** |
-| 2 | "Conosci gli altri robot qui?" | Squadre, episodi e task di tutti in Mosaico, più i dati di quale altra squadra abbiamo controllato e perché li abbiamo tenuti o scartati | `mosaico sequence ls` raggruppato per il metadato `team` | **Entro le 13:30** |
-| 3 | "Fammi vedere la tua prima lezione" | Fa partire il **video intero** di una vecchia dimostrazione (la prima, o una fallita) accanto alla telecamera dal vivo | Fotogrammi letti dal topic `CompressedImage` di una sequenza e trasformati in MP4 **prima** dello show (non dal vivo) | Se avanza tempo |
+| 1 | "Da dove hai imparato?" | La provenienza esatta del modello in uso: "70 sequenze `<TEAM>_t1_bear_*`, 60.000 passi, 8 su 10 nei test" | Percentuale di successo: `self_assessment` (c'è già). Nuovo: provenienza di ogni modello (filtro, sequenze, passi) accanto alla sua voce in `skills.toml` | **Entro le 13:30** |
+| 2 | "Conosci gli altri robot qui?" | Squadre ed episodi di tutti in Mosaico, più i dati di quale altra squadra abbiamo controllato e perché li abbiamo tenuti o scartati | `data_report` (c'è già) + l'elenco di `cloud/scripts/harvest.py` (branch `feat/smolvla-harvester`). Nuovo: il "tenuti/scartati e perché" detto a voce | **Entro le 13:30** |
+| 3 | "Fammi vedere la tua prima lezione" | Apre **la dimostrazione intera** (le due telecamere + le curve dei giunti nel tempo) a tutto schermo, accanto al braccio dal vivo | Una sequenza scaricata da Mosaico con `just extract`, copiata sul Mac, aperta in Rerun (`lerobot-dataset-viz`). Preparata **prima** dello show | Se avanza tempo |
 | 4 | "Quali tue lezioni erano peggiori?" | Come abbiamo ripulito i dati: "tre dimostrazioni dell'orso duravano il doppio, le abbiamo tolte dalla v2" | Durata delle sequenze da Mosaico | Se avanza tempo |
-| 5 | "Salva questa prova nella tua memoria" | "Salvato. Stanotte imparerò anche da voi" | Detto dal vivo; la registrazione si carica con `just push` **dopo** lo show | Se avanza tempo |
+| 5 | "Salva questa prova nella tua memoria" | "Salvato. Stanotte imparerò anche da voi" | Il registro salva già ogni prova; detto dal vivo, caricato con `just push` **dopo** lo show | Se avanza tempo |
 
 - **Statistiche a tutto schermo nel Task 1:** mentre il braccio si muove, lo schermo per i giudici
   passa a una vista con le statistiche (dimostrazioni, risultato nei test e provenienza dell'abilità

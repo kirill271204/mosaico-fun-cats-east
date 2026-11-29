@@ -9,6 +9,8 @@
     uv run python -m orchestrator.cli stats pick_and_box
     uv run python -m orchestrator.cli data
     uv run python -m orchestrator.cli store
+    uv run python -m orchestrator.cli last [count]
+    uv run python -m orchestrator.cli publish [--dry-run]
     uv run python -m orchestrator.cli home
     uv run python -m orchestrator.cli capture-home
     uv run python -m orchestrator.cli capture-grasp
@@ -24,7 +26,7 @@ from __future__ import annotations
 import json
 import sys
 
-from . import bridge, grasp, homing, journal, vision
+from . import bridge, grasp, homing, journal, publisher, vision
 from .config import Registry, Skill, load_registry, setting
 from .executor import SkillRunner
 from .planner import plan
@@ -117,6 +119,39 @@ def main(argv: list[str]) -> int:
         if p.sequence is not None:
             print(f"sequence: {p.sequence.name}")
         return _run_steps(p.steps, order=" ".join(args))
+
+    if cmd == "last":
+        from .server import t_last_run      # the narration lives with the tools
+        out = t_last_run({"count": args[0] if args else 1})
+        for row in out.get("runs", []):
+            print(f"  {row['started_at'][:19]}  {row['skill']}:{row['object']}  "
+                  f"{row['outcome']:<8} {row['duration_s']}s"
+                  + (f"  startup {row['startup_s']}s" if row.get('startup_s') else "")
+                  + ("  settled" if row["settled"] else "")
+                  + (f"  -> {row['sequence']}" if row.get("sequence") else ""))
+        print(f"\nSPOKEN: {out['spoken']}")
+        return 0
+
+    if cmd == "publish":
+        dry = "--dry-run" in args
+        if not publisher.enabled() and not dry:
+            print("MOSAICO_AUTOPUBLISH is not set in .env, so automatic publishing is")
+            print("off. This command publishes anyway; set it to 1 to have the server")
+            print("publish each run as it finishes.")
+        runs = publisher.pending()
+        if not runs:
+            print("nothing to publish: every finished run is already in Mosaico")
+            return 0
+        print(f"{len(runs)} run(s) to publish: "
+              f"{', '.join(r['run_id'] for r in runs)}")
+        done, err = publisher.publish(runs, dry_run=dry)
+        for rid, name in done.items():
+            print(f"  {rid} -> {name}")
+        if err:
+            print(f"  {err}")
+        if dry:
+            print("dry run only: nothing was written to Mosaico or recorded locally")
+        return 1 if err else 0
 
     if cmd == "mark":
         if not args:

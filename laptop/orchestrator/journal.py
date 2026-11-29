@@ -135,6 +135,12 @@ def stats(skill: str | None = None, obj: str | None = None, last_n: int = 10) ->
         "graded_by_gripper": sum(1 for r in graded if r.get("graded_by") == "gripper"),
         "graded_by_camera": sum(1 for r in graded if r.get("graded_by") == "camera"),
         "success_rate": (wins / len(graded)) if graded else None,
+        # How runs ENDED, which is not how they were graded: finishing is evidence
+        # the policy knew it was done, timing out is evidence it did not. See
+        # settle.py -- neither is proof the object went where it was meant to.
+        "finished_early": sum(1 for r in recent if r.get("settled")),
+        "ran_full_duration": sum(1 for r in recent
+                                 if not r.get("settled") and r.get("duration_s")),
         "mean_duration_s": (
             round(sum(r["duration_s"] for r in recent if r.get("duration_s")) /
                   max(1, sum(1 for r in recent if r.get("duration_s"))), 1)
@@ -169,4 +175,7 @@ def spoken_stats(s: dict) -> str:
     if s["ungraded"]:
         n = s["ungraded"]
         line += f" {n} further run{'' if n == 1 else 's'} went ungraded."
+    if n := s.get("finished_early"):
+        line += (f" {n} of {'them' if n > 1 else 'them'} stopped because I could tell "
+                 f"I had finished, rather than because the time ran out.")
     return line

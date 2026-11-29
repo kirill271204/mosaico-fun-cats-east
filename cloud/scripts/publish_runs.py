@@ -12,9 +12,19 @@ Both are queryable from the same store, by the same metadata.
 
     uv run python scripts/publish_runs.py outputs/journal/rollouts.jsonl --dry-run
     uv run python scripts/publish_runs.py outputs/journal/rollouts.jsonl
+    uv run python scripts/publish_runs.py ... --per-run --only a1b2c3d4,e5f6a7b8
+
+Two shapes, for two jobs:
+
+  * the default bundles every run into one session sequence, which is what you want
+    to publish a finished demo by hand;
+  * `--per-run` gives each run its own sequence, carrying ITS outcome, skill and
+    policy as sequence metadata. That is what the orchestrator's automatic publisher
+    uses, and it is what makes `mosaico sequence ls -m kind=demo_run -m
+    outcome=failure` a question you can ask the store.
 
 Runs on the CLOUD machine, because that is where the `mosaico` CLI and the `mcap`
-writer live; the laptop's `just publish-runs` rsyncs the journal over and calls it.
+writer live; the laptop rsyncs the journal over and calls it.
 
 Read-only with respect to the journal, and it never deletes anything in Mosaico.
 """
@@ -129,6 +139,43 @@ def write_mcap(runs: list[dict], path: Path) -> tuple[int, int]:
     return (stamps[0], stamps[-1]) if stamps else (base, base)
 
 
+def run_metadata(run: dict, team: str) -> dict[str, str]:
+    """Metadata for ONE run's sequence, so the store can be asked about outcomes.
+
+    Flat strings only: Mosaico filters are `-m KEY=VALUE`, so anything you want to
+    filter on has to be its own key at the top level.
+    """
+    skill = run.get("skill") or ""
+    obj = run.get("object") or ""
+    meta = {
+        "team": team,
+        "kind": "demo_run",
+        "source": "voice-skill-orchestrator",
+        "run_id": run.get("run_id", ""),
+        "skill": f"{skill}:{obj}" if obj else skill,
+        "skill_name": skill,
+        "outcome": run.get("outcome") or "unknown",
+        "asked_by": run.get("source") or "",
+        "policy": run.get("policy") or "",
+        "started_at": run.get("started_at") or "",
+        "settled": "true" if run.get("settled") else "false",
+    }
+    if obj:
+        meta["object"] = obj
+    if run.get("dataset"):
+        meta["lerobot_dataset"] = run["dataset"]
+    if run.get("graded_by"):
+        meta["graded_by"] = run["graded_by"]
+    if run.get("duration_s") is not None:
+        meta["duration_s"] = f"{run['duration_s']:.1f}"
+    if run.get("order"):
+        # The sentence a person said. Worth having on the sequence itself and not
+        # only in the message, because this is the one field a human browsing the
+        # store will actually want to read.
+        meta["spoken_order"] = run["order"][:300]
+    return meta
+
+
 def summarise(runs: list[dict], team: str) -> dict[str, str]:
     """Sequence metadata, so these runs are findable the same way the demos are."""
     graded = [r for r in runs if r.get("outcome") in ("success", "failure")]
@@ -166,6 +213,41 @@ def team_from_env(cwd: Path) -> str:
     return ""
 
 
+def inject(mcap_path: Path, name: str, meta: dict[str, str], args) -> int:
+    cmd = ["mosaico", "inject", "mcap", str(mcap_path), "--name", name,
+           "--metadata", json.dumps(meta)]
+    if args.host:
+        cmd += ["--host", args.host]
+    if args.port:
+        cmd += ["--port", str(args.port)]
+    if args.api_key:
+        cmd += ["--api-key", args.api_key]
+    if args.dry_run:
+        cmd.append("--dry-run")
+    return subprocess.run(cmd, text=True).returncode
+
+
+def publish_each(runs: list[dict], team: str, args) -> int:
+    """One sequence per run. Prints a PUBLISHED line per success, so the caller can
+    record exactly which runs made it and never publish them twice."""
+    failures = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        for run in runs:
+            rid = run.get("run_id") or "unknown"
+            name = f"{team}_demorun_{rid}"
+            path = Path(tmp) / f"{name}.mcap"
+            write_mcap([run], path)
+            rc = inject(path, name, run_metadata(run, team), args)
+            if rc == 0:
+                # Parsed by the laptop's publisher; keep the format stable.
+                print(f"PUBLISHED {rid} {name}", flush=True)
+            else:
+                failures += 1
+                print(f"FAILED {rid} (mosaico inject exit {rc})", file=sys.stderr,
+                      flush=True)
+    return 1 if failures else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -173,6 +255,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--team", default="", help="defaults to TEAM in ./.env")
     ap.add_argument("--name", default="", help="sequence name; defaults to <TEAM>_demo_<when>")
     ap.add_argument("--since", default="", help="only runs started at or after this ISO time")
+    ap.add_argument("--only", default="",
+                    help="comma-separated run_ids; publish just these")
+    ap.add_argument("--per-run", action="store_true",
+                    help="one sequence per run, named <TEAM>_demorun_<run_id>, with "
+                         "that run's outcome as sequence metadata")
     ap.add_argument("--host", default="", help="Mosaico host (else the saved profile)")
     ap.add_argument("--port", default="", help="Mosaico port")
     ap.add_argument("--api-key", default="")
@@ -192,9 +279,17 @@ def main(argv: list[str] | None = None) -> int:
     runs = read_journal(args.journal)
     if args.since:
         runs = [r for r in runs if (r.get("started_at") or "") >= args.since]
+    if args.only:
+        wanted = {r.strip() for r in args.only.split(",") if r.strip()}
+        runs = [r for r in runs if r.get("run_id") in wanted]
+        if missing := wanted - {r.get("run_id") for r in runs}:
+            print(f"not in the journal: {', '.join(sorted(missing))}", file=sys.stderr)
     if not runs:
         print("no runs to publish (rehearsal runs are never published)")
         return 0
+
+    if args.per_run:
+        return publish_each(runs, team, args)
 
     meta = summarise(runs, team)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
@@ -216,21 +311,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.keep:
             args.keep.write_bytes(mcap_path.read_bytes())
             print(f"  kept   {args.keep}")
-
-        cmd = ["mosaico", "inject", "mcap", str(mcap_path), "--name", name,
-               "--metadata", json.dumps(meta)]
-        if args.host:
-            cmd += ["--host", args.host]
-        if args.port:
-            cmd += ["--port", str(args.port)]
-        if args.api_key:
-            cmd += ["--api-key", args.api_key]
-        if args.dry_run:
-            cmd.append("--dry-run")
-        proc = subprocess.run(cmd, text=True)
-    if proc.returncode != 0:
-        print(f"mosaico inject failed ({proc.returncode})", file=sys.stderr)
-        return proc.returncode
+        rc = inject(mcap_path, name, meta, args)
+    if rc != 0:
+        print(f"mosaico inject failed ({rc})", file=sys.stderr)
+        return rc
     if args.dry_run:
         print("\ndry run only: nothing was written to Mosaico")
     else:

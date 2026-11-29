@@ -159,8 +159,10 @@ Configure each as `GET`; `Body` below is the argument set, passed as query param
 | `verify_stack` | `{"expected": ["red","green","blue"]}`, bottom first; `expected` optional | reads the tower's colours off the camera and compares. A match grades the last run a success |
 | `grasp_check` | `{}` | whether the gripper is holding something, measured not guessed |
 | `go_home` | `{}` | scripted move back to the fixed start pose. Runs automatically before each skill when `[home].enabled` is set; expose it so the judge can also ask for it |
+| `last_run` | `{}`, or `{"count": 3}`, or `{"skill": "stack_cube"}` | "how did that go?" — what was asked, which policy, how the time split between loading and moving, whether it stopped by finishing or by timing out, the grade, and the Mosaico sequence holding the record |
 | `self_assessment` | `{"skill": "pick_and_box", "last_n": 10}` — all optional | spoken success rate from the rollout journal |
-| `data_report` | `{}` | episode counts in Mosaico, ours and every team's (~2 s, goes via ssh) |
+| `data_report` | `{}` | our own episodes in Mosaico, per skill, and our share of the store |
+| `store_report` | `{}` | what Mosaico is, how big it is, and that this robot publishes its runs back into it |
 | `plan_and_run` | `{"order": "pack the bear and the tree"}` | keyword planner. **Do not give this to the agent** — chaining `run_skill` generalises far better. It exists for typed testing |
 
 The cube tower is the one task where the agent should **not** chain `run_skill` itself.
@@ -192,7 +194,7 @@ Two things the ElevenLabs docs do not state, so check them in the UI: the tool r
 timeout (set it generously if offered, though nothing here blocks on the arm) and any
 cap on tools per agent. If there is a cap, drop `plan_and_run` and `grasp_check` first.
 
-For thirteen tools, the CLI is faster than thirteen dashboard forms:
+For fifteen tools, the CLI is faster than fifteen dashboard forms:
 
 ```bash
 elevenlabs tools add "run_skill" --type webhook --config-path ./tool_configs/run_skill.json
@@ -210,6 +212,18 @@ elevenlabs agents push --agent "<agent-name>"
     "object": {"type": "string", "description": "For pick_and_box, which figurine: the polar bear, the snowman, or the Christmas tree. For stack_cube, which single move: purple first, green first, purple on green, or green on purple. Omit for push_stack."}
   },
   "required": ["skill"]
+}
+```
+
+### Example parameter schema (`last_run`)
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "count": {"type": "integer", "description": "How many recent runs to describe. 1, the default, gives the full story of the last one; 2 to 10 give a short recap of that many."},
+    "skill": {"type": "string", "description": "Optional: only runs of this skill, e.g. stack_cube. Omit for whatever ran most recently."}
+  }
 }
 ```
 

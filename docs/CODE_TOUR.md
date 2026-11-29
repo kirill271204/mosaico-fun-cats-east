@@ -274,7 +274,7 @@ wins, so a human grade always overrides a sensor grade.
 
 ---
 
-## 4. The fourteen tools
+## 4. The fifteen tools
 
 All at `/tool/<name>`, GET or POST, every one returning a `spoken` field.
 
@@ -291,6 +291,7 @@ All at `/tool/<name>`, GET or POST, every one returning a `spoken` field.
 | `go_home` | **yes** | "go back to your start position"; also the recovery move |
 | `grasp_check` | no (reads) | "are you holding anything?" — a measurement |
 | `verify_stack` | no (reads) | "did you build it right?" — reads the cube colours |
+| `last_run` | no | "how did that go?" — one run in full, or a recap with `count` |
 | `self_assessment` | no | "how reliable are you?" — from the journal |
 | `data_report` | no | "how much have you practised?" — our episodes in Mosaico, per skill |
 | `store_report` | no | "what is Mosaico?" — the shared store, and that we write back to it |
@@ -334,6 +335,7 @@ lights. Turn each one on when you have measured it.
 | `vision.py` | read the cube tower off the front camera | the one task where a match *is* proof of success |
 | `journal.py` | append-only JSONL + success rates | `success_rate` is `None`, not 0, when nothing is graded |
 | `bridge.py` | read Mosaico, and publish demo runs back into it | nothing here blocks a voice turn: listing the store takes ~10 s, so it is fetched in a background thread and every question is answered from the snapshot |
+| `publisher.py` | put each finished run in Mosaico by itself | a run is published once it is FINAL (graded, or clearly not going to be), never while the arm is moving, and a failed upload can never take the demo down |
 | `planner.py` | keyword sentence → skill chain | **not given to the agent** — the LLM handles phrasing far better. Objects match before sequences, so one named move stays one move |
 | `cli.py` | every function, typed, no voice | how you test anything without ElevenLabs |
 

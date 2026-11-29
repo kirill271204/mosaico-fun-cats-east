@@ -12,6 +12,7 @@ Set VOICE_TOKEN in laptop/.env to require  Authorization: Bearer <token>  on eve
 """
 from __future__ import annotations
 
+import datetime as _dt
 import errno
 import json
 import queue as _queue
@@ -21,7 +22,7 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-from . import bridge, grasp, homing, journal, vision
+from . import bridge, grasp, homing, journal, publisher, vision
 from .config import load_registry, rehearsal, setting
 from .executor import SkillRunner
 from .planner import plan
@@ -246,6 +247,117 @@ def t_status(_: dict) -> dict:
             "pending": pending, "last": last, "spoken": spoken}
 
 
+def _ago(stamp: str | None) -> str:
+    """"forty seconds ago", for a timestamp a voice has to read out."""
+    if not stamp:
+        return "a moment ago"
+    try:
+        when = _dt.datetime.fromisoformat(stamp)
+    except ValueError:
+        return "a moment ago"
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=_dt.timezone.utc)
+    secs = (_dt.datetime.now(_dt.timezone.utc) - when).total_seconds()
+    if secs < 90:
+        return f"{max(1, round(secs))} seconds ago"
+    if secs < 5400:
+        return f"{round(secs / 60)} minutes ago"
+    return f"{round(secs / 3600)} hours ago"
+
+
+def _highlight(rec: dict) -> str:
+    """Everything worth saying about one run, in the order a person would say it.
+
+    This is the answer to "how did that go?", and it is built out of what was
+    actually recorded rather than a summary: what was asked, what ran, how the time
+    split between loading and moving, whether it stopped because it had finished or
+    because the clock ran out, who graded it, and where the record now lives.
+    """
+    skill = REGISTRY.find(rec.get("skill", ""), rec.get("object"))
+    what = skill.spoken_name if skill else _said(rec.get("skill", "something"))
+    parts = [f"{_ago(rec.get('started_at'))} I was asked to {what}."]
+
+    if order := (rec.get("order") or "").strip():
+        parts.append(f'The words were "{order}".')
+
+    secs = rec.get("duration_s")
+    startup = rec.get("startup_s")
+    if secs and startup:
+        parts.append(f"It took {secs:.0f} seconds, {startup:.0f} of them loading the "
+                     f"policy before the arm moved.")
+    elif secs:
+        parts.append(f"It took {secs:.0f} seconds.")
+
+    if rec.get("settled"):
+        parts.append("I stopped because I could tell I was finished and back at my "
+                     "rest position, not because the time ran out.")
+    elif secs:
+        parts.append("I ran for the whole time I allow myself, which means I could "
+                     "not tell on my own that I had finished.")
+
+    outcome, by = rec.get("outcome"), rec.get("graded_by")
+    if outcome in ("success", "failure"):
+        who = {"human": "you told me", "gripper": "my gripper told me",
+               "camera": "my camera told me"}.get(by or "", "it was recorded")
+        parts.append(f"It went down as a {outcome}, because {who}.")
+        if note := (rec.get("notes") or "").strip():
+            parts.append(f"The note on it is: {note}.")
+    elif outcome == "error":
+        parts.append("It ended in an error rather than a result.")
+    else:
+        parts.append("Nobody has graded it yet, so it is on my record as unknown.")
+
+    if seq := publisher.sequence_for(rec.get("run_id", "")):
+        parts.append(f"The record is in Mosaico as {seq}.")
+    return " ".join(parts)
+
+
+def t_last_run(body: dict) -> dict:
+    """'How did that go?' / 'Give me a highlight of the last run.'
+
+    One run in full, or a recap of the last few with `count`. Everything comes from
+    the journal, so it is the robot's own record rather than a story about it.
+    """
+    runs = [r for r in journal.read_all() if r.get("duration_s") is not None]
+    if not runs:
+        return {"ok": False, "spoken": "I have not run anything yet."}
+    try:
+        count = max(1, min(10, int(body.get("count") or 1)))
+    except (TypeError, ValueError):
+        count = 1
+    if skill_name := (body.get("skill") or "").strip():
+        wanted = REGISTRY.find(skill_name, body.get("object"))
+        if wanted is not None:
+            runs = [r for r in runs if r.get("skill") == wanted.name
+                    and (r.get("object") or None) == wanted.object] or runs
+    chosen = runs[-count:]
+    rows = [{"run_id": r.get("run_id"), "skill": r.get("skill"),
+             "object": r.get("object"), "outcome": r.get("outcome"),
+             "graded_by": r.get("graded_by"), "duration_s": r.get("duration_s"),
+             "startup_s": r.get("startup_s"), "settled": bool(r.get("settled")),
+             "order": r.get("order"), "started_at": r.get("started_at"),
+             "sequence": publisher.sequence_for(r.get("run_id", ""))}
+            for r in chosen]
+    if count == 1:
+        return {"ok": True, "runs": rows, "spoken": _highlight(chosen[-1])}
+
+    # A recap rather than four full highlights, which nobody follows read aloud.
+    def line(r: dict) -> str:
+        s = REGISTRY.find(r.get("skill", ""), r.get("object"))
+        name = s.spoken_name if s else _said(r.get("skill", "something"))
+        verdict = {"success": "a success", "failure": "a failure",
+                   "error": "an error"}.get(r.get("outcome") or "", "not graded")
+        return f"{name}, {verdict}"
+    graded = [r for r in chosen if r.get("outcome") in ("success", "failure")]
+    wins = sum(1 for r in graded if r["outcome"] == "success")
+    spoken = (f"My last {len(chosen)} runs were "
+              f"{_listing([line(r) for r in chosen], dedupe=False)}.")
+    if graded:
+        spoken += (f" That is {wins} success{'' if wins == 1 else 'es'} out of "
+                   f"{len(graded)} graded.")
+    return {"ok": True, "runs": rows, "spoken": spoken}
+
+
 def t_mark(body: dict) -> dict:
     """'Good' / 'no, that was wrong' -- the grading that makes success rates real."""
     outcome = str(body.get("outcome", "")).lower()
@@ -260,6 +372,11 @@ def t_mark(body: dict) -> dict:
     rec = journal.mark(run_id, outcome, str(body.get("notes", "")), graded_by="human")
     if rec is None:
         return {"ok": False, "spoken": "I could not find that run in my log."}
+    # A grade is the moment a run becomes final, so publish it now rather than
+    # waiting for the next poll: a judge who asks about the store straight after
+    # grading should find the run they just graded in it.
+    threading.Thread(target=publisher.once, args=(lambda: RUNNER.busy,),
+                     daemon=True).start()
     return {"ok": True, "run_id": run_id, "outcome": outcome,
             "spoken": "Noted, I logged that as a success." if outcome == "success"
                       else "Noted, I logged that as a failure."}
@@ -385,6 +502,7 @@ TOOLS = {
     "mark": t_mark,
     "retry": t_retry,
     "stop": t_stop,
+    "last_run": t_last_run,
     "self_assessment": t_self_assessment,
     "data_report": t_data_report,
     "store_report": t_store_report,
@@ -527,6 +645,12 @@ def main() -> None:
     # Start reading Mosaico now, in the background: the first data question would
     # otherwise either block the conversation for ten seconds or come back empty.
     bridge.prefetch()
+    if publisher.start(lambda: RUNNER.busy):
+        print(f"[voice] publishing each finished run to Mosaico as "
+              f"<TEAM>_demorun_<id> (MOSAICO_AUTOPUBLISH=1)")
+    else:
+        print("[voice] not publishing runs to Mosaico: set MOSAICO_AUTOPUBLISH=1 "
+              "in .env to turn it on")
     httpd.serve_forever()
 
 

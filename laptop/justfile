@@ -205,3 +205,12 @@ publish-runs *args:
 # what this robot has shared with Mosaico, and how big the shared store is
 store:
     uv run python -m orchestrator.cli store
+
+# how the last run went, in the robot's own words: just last | just last 5
+last count="1":
+    uv run python -m orchestrator.cli last {{ count }}
+
+# publish every finished-and-final run that is not in Mosaico yet, one sequence each.
+# The server does this by itself when MOSAICO_AUTOPUBLISH=1; this is the manual nudge.
+publish *args:
+    uv run python -m orchestrator.cli publish {{ args }}

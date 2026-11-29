@@ -15,14 +15,18 @@ def said(key: str) -> str:
     return str(key).replace("_", " ")
 
 
-def listing(items: list[str], final: str = "and") -> str:
+def listing(items: list[str], final: str = "and", dedupe: bool = True) -> str:
     """"a", "a and b", "a, b and c" -- a spoken list, not comma salad.
 
     An item that contains "and" of its own gets the Oxford comma back, because
     "the bear, the snowman and the tree and place on rack the circle" is one list to
     a reader and two to a listener.
+
+    Repeats are dropped by default, which is right for a list of skills and wrong
+    for a list of events: "my last three runs" has to count three even when two of
+    them were the same thing. Pass dedupe=False for those.
     """
-    items = [i for i in dict.fromkeys(items) if i]
+    items = [i for i in (dict.fromkeys(items) if dedupe else items) if i]
     if len(items) <= 1:
         return items[0] if items else "nothing"
     head, last = ", ".join(items[:-1]), items[-1]

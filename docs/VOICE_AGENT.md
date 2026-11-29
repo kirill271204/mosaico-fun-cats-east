@@ -132,9 +132,7 @@ parameter instead of a query one.
 > For the shape rack, `run_skill` with `place_on_rack` and one shape is the normal call —
 > the shapes are independent and the person usually names one. Only when they ask for all
 > of them ("all the shapes", "fill the rack") call `run_sequence` with `rack_all_shapes`,
-> and warn them it is over a minute. You have the circle, the rectangle and the square;
-> the triangle and the pentagon are still being trained, so say so plainly if asked rather
-> than attempting them.
+> and warn them it is over a minute. Never pass a shape `list_skills` did not list: the tool tells you which shapes you have, so offer those instead.
 >
 > `run_skill` returns as soon as the arm starts moving, not when it finishes. Say the
 > `spoken` sentence it gives you, then call `status` until `busy` is false.

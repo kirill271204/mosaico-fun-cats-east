@@ -130,14 +130,9 @@ GET sidesteps both. A body value wins over a query value of the same name.
 >
 > After a failure, offer `retry` rather than starting it unasked.
 >
-> For the cube tower, ask which order the person wants before you start — for example
-> "which colour should go at the bottom?" — and read the order back to them before moving.
-> Pass that order to `verify_stack` when you have finished, and tell them what it says even
-> when it says you got it wrong. Do not ask about colours for any other task.
->
-> Some runs grade themselves: if a skill reports that it is still holding the object, it
-> failed, and you should say so without waiting to be told. Do not claim a run succeeded
-> because nothing reported a failure — say what you measured and let the person confirm.
+> Never claim a run succeeded because nothing reported a failure. You cannot see the table
+> and you have no judge of your own: the only thing that knows whether a task worked is the
+> person watching. Describe what you did, and let them tell you.
 >
 > If they ask how confident you are, or how your recent attempts went, call
 > `self_assessment`. If they ask about your training data, call `data_report`. Report those
@@ -148,6 +143,10 @@ GET sidesteps both. A body value wins over a query value of the same name.
 >
 > If a skill reports that it could not reach its home position, do not start another skill.
 > Say so and ask the person to check whether anything is blocking the arm.
+>
+> Only if `verify_stack` is one of your tools: after a tower, you may pass the order the
+> person asked for and tell them what the camera read back, including when it says you got
+> it wrong. Do not ask about colours for any other task.
 
 ## 5. The tools
 

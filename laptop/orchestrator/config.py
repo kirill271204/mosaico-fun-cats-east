@@ -94,6 +94,30 @@ class StackConfig:
 
 
 @dataclass(frozen=True)
+class RunConfig:
+    """How a step ends.
+
+    With `manual_stop` on -- which is how this demo runs -- a step ends when a person
+    says it is done, by voice, from the screen or with the Enter key. Nothing ends it
+    automatically, and that is deliberate: ACT retries inside its own action chunks,
+    so a policy that fumbles a grasp will often have another go, and a timer or a
+    pose check that fires mid-retry cuts off the recovery and turns a slow success
+    into a failure.
+
+    `--duration` is still passed, because `lerobot-rollout` runs FOREVER without one
+    (`duration: float = 0.0` means 24/7 mode) and a forgotten step would hold the arm
+    until someone noticed. So it becomes a backstop at `backstop_factor` times the
+    skill's measured p90 rather than the normal way a step finishes. Reaching it means
+    nobody stopped the step, which is worth saying differently from a clean finish.
+    """
+    manual_stop: bool = True
+    backstop_factor: float = 2.5
+
+    def duration_for(self, timeout_s: float) -> float:
+        return round(timeout_s * self.backstop_factor, 1) if self.manual_stop else timeout_s
+
+
+@dataclass(frozen=True)
 class Skill:
     name: str
     policy: str
@@ -201,6 +225,7 @@ class Registry:
     grasp: GraspConfig = field(default_factory=GraspConfig)
     stack: StackConfig = field(default_factory=StackConfig)
     settle: SettleConfig = field(default_factory=SettleConfig)
+    run: RunConfig = field(default_factory=RunConfig)
     sequences: list[Sequence] = field(default_factory=list)
 
     def homes_before(self, skill: Skill) -> bool:
@@ -217,6 +242,14 @@ class Registry:
         that stops a skill early and to the sensor that grades it afterwards.
         """
         cfg = self.settle
+        # Manual stopping and the settle check are two answers to the same question,
+        # and the settle check is the one that can fire mid-retry. If both are on,
+        # manual wins and says so rather than quietly cutting policies short.
+        if self.run.manual_stop and cfg.enabled:
+            print("[config] [settle] is on and [run] manual_stop is on: ignoring the "
+                  "settle check, because a step should end when a person says so.",
+                  flush=True)
+            return None
         on = cfg.enabled if skill.settles is None else skill.settles
         if not on or not cfg.pose:
             return None
@@ -382,6 +415,12 @@ def load_registry(path: Path | None = None) -> Registry:
         align_tolerance_px=int(stack_raw.get("align_tolerance_px", 60)),
         colours=colours or dict(DEFAULT_CUBE_COLOURS),
     )
+    run_raw = raw.get("run", {})
+    run = RunConfig(
+        manual_stop=bool(run_raw.get("manual_stop", True)),
+        backstop_factor=float(run_raw.get("backstop_factor", 2.5)),
+    )
+
     settle_raw = raw.get("settle", {})
     settle_pose = {str(j): float(v) for j, v in (settle_raw.get("pose") or {}).items()}
     settle = SettleConfig(
@@ -423,7 +462,7 @@ def load_registry(path: Path | None = None) -> Registry:
         )
 
     return Registry(skills=skills, home=home, grasp=grasp, stack=stack, settle=settle,
-                    sequences=sequences)
+                    run=run, sequences=sequences)
 
 
 # ---------------------------------------------------------------------- settings

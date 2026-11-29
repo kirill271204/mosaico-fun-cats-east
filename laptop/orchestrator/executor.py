@@ -312,7 +312,9 @@ class SkillRunner:
             # seconds on a laptop. The old wall-clock budget covered both, so most of
             # a 30 s skill was spent loading and the arm got only the remainder to
             # actually do the task. Allow for startup on top.
-            duration = timeout_s or skill.timeout_s
+            # With [run] manual_stop on, `duration` is a backstop rather than the way
+            # a step ends: a person says when. See RunConfig in config.py.
+            duration = self.registry.run.duration_for(timeout_s or skill.timeout_s)
             budget = duration + float(setting("ROLLOUT_STARTUP_S", "45"))
             self._abort.clear()
             self._advance.clear()
@@ -323,7 +325,9 @@ class SkillRunner:
             # own argument parser owns the command line.
             settle = self.registry.settle_for(skill) if not rehearsal() else None
             warm = warmclient.enabled() and not rehearsal()
-            print(f"[executor] {skill.key}: {skill.task!r} for {duration:.0f}s"
+            how = ("until you say it is done, backstop "
+                   if self.registry.run.manual_stop else "for ")
+            print(f"[executor] {skill.key}: {skill.task!r} {how}{duration:.0f}s"
                   + (" (warm session)" if warm else ""), flush=True)
 
             start = time.monotonic()
@@ -420,7 +424,10 @@ class SkillRunner:
         spoken = {
             "finished": f"Done, I finished {skill.doing}.",
             "confirmed": f"Right, {skill.doing} is done.",
-            "timeout": "That is as far as I got in the time I allow myself.",
+            "timeout": ("I ran for as long as I allow myself and nobody stopped me, "
+                        "so I have stopped on my own."
+                        if self.registry.run.manual_stop
+                        else "That is as far as I got in the time I allow myself."),
             "aborted": "Stopped.",
             "error": "Something went wrong while I was moving.",
         }[stopped_by]

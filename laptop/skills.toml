@@ -79,6 +79,24 @@ enabled = false   # flip to true once `just grasp` confirms empty_pos on your ar
 empty_pos = 2.2   # gripper position when shut on nothing (76 demo episodes)
 margin = 4.0      # how far past empty_pos counts as holding something
 
+# ---------------------------------------------------------------- how a step ends
+# A step ends when a PERSON says it is done: by voice ("done", "that's it"), from the
+# judges' screen, or with the Enter key in the terminal. Nothing ends it automatically.
+#
+# That is deliberate rather than lazy. ACT retries inside its own action chunks, so a
+# policy that fumbles a grasp will often have another go -- and anything that fires
+# mid-retry cuts off the recovery and turns a slow success into a failure. A person
+# watching knows the difference; a timer does not.
+#
+# `--duration` is still passed, because lerobot-rollout runs FOREVER without one, so
+# it becomes a backstop at backstop_factor x the skill's measured p90. Reaching it
+# means nobody stopped the step.
+#
+# Set manual_stop = false to go back to the measured timeouts ending each step.
+[run]
+manual_stop = true
+backstop_factor = 2.5
+
 # ---------------------------------------------------------------- finished yet?
 # ACT has no notion of being done: given --duration it keeps emitting actions for all
 # of it. A skill whose task takes 14 s with a 21 s duration spends 7 s waving around

@@ -35,17 +35,23 @@ from .planner import plan
 from .speech import said
 
 
-def _watch_for_enter(runner: SkillRunner) -> None:
-    """Press Enter to say "that one is done" while a skill is running.
+KEYS = "Enter = this step is done   ·   s + Enter = stop everything"
 
-    ACT keeps emitting actions for its whole duration whether or not the task is
-    finished, so the person watching knows before the robot does. Pressing Enter
-    ends the step cleanly and lets the next one start, rather than waiting out the
-    remaining seconds of undirected motion.
+
+def _watch_keys(runner: SkillRunner, stop_all: threading.Event) -> None:
+    """The terminal's two controls, read on a background thread.
+
+      Enter      this step is done, carry on to the next
+      s + Enter  stop everything and drop the rest
+
+    Nothing ends a step on its own -- see RunConfig -- so these are how a step ends.
+    The person watching knows a success before the robot can, and ACT retries inside
+    its own action chunks, so anything that fires on a timer risks cutting off a
+    recovery that was about to work.
 
     A daemon thread blocked on stdin, so it costs nothing and dies with the process.
-    Only started on a terminal: piped into a script, stdin returns EOF immediately
-    and a loop on it would spin.
+    Only started on a terminal: piped into a script, stdin returns EOF at once and a
+    loop on it would spin.
     """
     if not sys.stdin.isatty():
         return
@@ -53,14 +59,23 @@ def _watch_for_enter(runner: SkillRunner) -> None:
     def loop() -> None:
         while True:
             try:
-                if sys.stdin.readline() == "":
-                    return                      # EOF: stdin closed, nothing to watch
+                line = sys.stdin.readline()
             except (OSError, ValueError):
                 return
+            if line == "":
+                return                          # EOF: stdin closed, nothing to watch
+            key = line.strip().lower()
+            if key in ("s", "stop", "q"):
+                stop_all.set()
+                if runner.abort():
+                    print("[cli] stopped, and dropping the rest", flush=True)
+                else:
+                    print("[cli] nothing was running; stopping here", flush=True)
+                return
             if (ended := runner.advance()) is not None:
-                print(f"[cli] {ended.key}: confirmed done by hand", flush=True)
+                print(f"[cli] {ended.key}: done, moving on", flush=True)
 
-    threading.Thread(target=loop, daemon=True, name="enter-to-advance").start()
+    threading.Thread(target=loop, daemon=True, name="terminal-keys").start()
 
 
 def _run_steps(steps: list[Skill], order: str = "") -> int:
@@ -71,13 +86,22 @@ def _run_steps(steps: list[Skill], order: str = "") -> int:
     is slower than starting again.
     """
     runner = SkillRunner()
-    _watch_for_enter(runner)
+    stop_all = threading.Event()
+    _watch_keys(runner, stop_all)
     if sys.stdin.isatty():
-        print("Press Enter at any point to call the current step done and move on.")
+        print(KEYS)
     for i, skill in enumerate(steps, 1):
+        if stop_all.is_set():
+            print(f"stopped: {len(steps) - i + 1} step(s) not run")
+            runner.shutdown()
+            return 1
         print(f"\n--- step {i}/{len(steps)}: {skill.key} ---")
         result = runner.run(skill, source="cli", order=order)
         print(f"SPOKEN: {result.spoken}")
+        if stop_all.is_set():
+            print(f"stopped: {len(steps) - i} step(s) not run")
+            runner.shutdown()
+            return 1
         if not result.ok:
             print(f"stopping here: {len(steps) - i} step(s) not run")
             return 1
@@ -133,9 +157,9 @@ def main(argv: list[str]) -> int:
             print(f"no such skill: {' '.join(args)}; known: {', '.join(registry.names())}")
             return 2
         runner = SkillRunner()
-        _watch_for_enter(runner)
+        _watch_keys(runner, threading.Event())
         if sys.stdin.isatty():
-            print("Press Enter to call it done and stop early.")
+            print(KEYS)
         result = runner.run(skill, source="cli")
         runner.shutdown()
         print(f"\n{result.stopped_by} in {result.duration_s}s  run_id={result.run_id}")

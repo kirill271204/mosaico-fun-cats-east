@@ -38,6 +38,8 @@ it serves the agent id.
 | **D** | test bar: fake a busy skill and fake speech, no arm needed |
 | **1 2 3** | force the Task 1 / 2 / 3 scene (normally follows the running skill) |
 | **A** | lock / unlock automatic scene switching |
+| **Enter** | this step is done — move on. Same key, same meaning as the terminal |
+| **Esc** | stop everything and drop the queue |
 | **V** | full version — the one to use |
 | **C** | fallback: scene + SO Claus only, no Mosaico row |
 | **Z** | last resort: static image + official ElevenLabs widget |
@@ -73,16 +75,27 @@ terminal, not both at once.
 just skill pick_and_box bear
 just skill place_on_rack circle        # aliases work: "the round one"
 just skill stack_cube purple_first
-just sequence tower_from_left          # 3 policies, ~58 s
-just sequence tower_from_right         # 3 policies, ~66 s
-just sequence rack_all_shapes          # 4 shapes,   ~96 s
+just sequence tower_from_left          # 3 policies
+just sequence tower_from_right         # 3 policies
+just sequence rack_all_shapes          # 4 shapes
 just order "pack the bear and the tree"
 just home                              # scripted move to the rest pose
 ```
 
-**Press Enter during any run** to call that step done and move on. ACT cannot tell it has
-finished and keeps moving for its whole duration, so this is how you reclaim the tail —
-the terminal equivalent of saying "done" out loud.
+**Nothing ends a step on its own.** A step runs until a person says it is done:
+
+| | |
+|---|---|
+| **Enter** | this step is done, carry on to the next |
+| **s** then Enter | stop everything and drop the rest |
+
+That is deliberate. ACT retries inside its own action chunks, so a policy that fumbles a
+grasp will often have another go — and anything that fires on a timer risks cutting off a
+recovery that was about to work. A person watching knows the difference.
+
+`--duration` is still passed, because `lerobot-rollout` runs forever without one, but it
+is a **backstop** at 2.5x the measured p90, not the normal way a step ends. If a step hits
+it, nobody stopped it.
 
 ---
 
@@ -99,9 +112,9 @@ the terminal equivalent of saying "done" out loud.
 | "put the triangle on the rack" | the triangle — also *triangular*, *the pointy one* |
 | "put the rectangle on the rack" | the rectangle — also *oblong*, *the long one* |
 | "put the square on the rack" | the square |
-| "build the tower from the left" | 3 policies, 58 s — also *purple at the bottom* |
-| "build the tower from the right" | 3 policies, 66 s — also *green at the bottom* |
-| "put all the shapes on the rack" | 4 shapes, 96 s — also *fill the rack*, *every shape* |
+| "build the tower from the left" | 3 policies — also *purple at the bottom* |
+| "build the tower from the right" | 3 policies — also *green at the bottom* |
+| "put all the shapes on the rack" | 4 shapes — also *fill the rack*, *every shape* |
 | "push the tower" | the squaring-up move on its own |
 
 Single stacking moves, if a judge asks for one: *"stack the purple cube on the green one"*,
@@ -137,8 +150,9 @@ step finished and the rest should carry on.
 
 ## 4. Two habits
 
-**Say "done" the moment a step looks finished.** Otherwise the arm keeps moving for the rest
-of its duration and the next step of a tower cannot start — up to ~7 s a step, ~20 s a tower.
+**Say "done" the moment a step looks finished** — by voice, with Enter, or from the screen.
+Nothing else ends a step, so until you do, the arm keeps going. The times `just skills`
+prints are the backstops, not how long a step should take.
 
 **Grade every run.** Nothing else grades this robot: there is no automatic judge of whether a
 task worked, so an ungraded run stays `unknown` for ever and `self_assessment` will correctly
@@ -153,7 +167,8 @@ the current setup** — otherwise two things are being debugged at once.
 
 | in | what it does |
 |---|---|
-| `skills.toml` → `[settle] enabled = true` | a step stops itself when the arm settles back at rest with the gripper empty. The automatic version of pressing Enter |
+| `skills.toml` → `[run] manual_stop = false` | go back to each step ending at its measured timeout instead of when a person says so |
+| `skills.toml` → `[settle] enabled = true` | a step stops itself when it settles back at rest. **Ignored while `manual_stop` is on**, and it logs that it is being ignored — the two are competing answers and the settle check is the one that can fire mid-retry |
 | `.env` → `MOSAICO_AUTOPUBLISH=1` | every finished run is published to Mosaico by itself, as `<TEAM>_demorun_<id>` |
 | `.env` → `ROLLOUT_WARM=1` | one rollout process stays connected to the arm and only swaps the policy: ~10 s of startup per skill down to ~1 s |
 

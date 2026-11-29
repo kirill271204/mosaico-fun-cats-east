@@ -734,6 +734,15 @@ class Handler(BaseHTTPRequestHandler):
                                         "self": mine, "data": t_data_report({})})
             except Exception as exc:  # the screen must keep running without stats
                 return self._send(200, {"error": repr(exc)})
+        if path in ("/ui/next", "/ui/stop"):
+            # The screen's two controls. No bearer token: they are already behind the
+            # loopback-and-no-forwarded-for guard above, and handing the page the
+            # token so it could call /tool/* would put the token in a browser.
+            #
+            # GET rather than POST because everything under /ui is, and because
+            # neither of these STARTS anything -- they end a step that is already
+            # running, which is the direction that cannot cause motion.
+            return self._send(200, (t_next if path.endswith("next") else t_stop)({}))
         if path == "/ui/vision/last_stack.png":
             photo = LAPTOP_DIR.resolve() / "outputs" / "vision" / "last_stack.png"
             if photo.resolve() != photo:   # a symlink anywhere on the way could point elsewhere

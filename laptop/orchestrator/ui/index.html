@@ -67,6 +67,14 @@ body.busy #now::before { background: var(--brass); } body.offline #now::before {
   border: 1px solid var(--rule); border-bottom-width: 2px; border-radius: 5px; background: var(--wood-2); }
 #keys kbd.on { color: var(--paper-ink); background: var(--brass); border-color: var(--brass); }
 #keys .gap { width: .8vw; }
+/* The two controls that end a step. Wider than the view toggles and brass-edged, so
+   the thing you reach for under pressure does not look like a scene switch. Dimmed
+   until something is actually running. */
+#keys kbd.act { min-width: 0; padding: .25vh .7vw; border-color: var(--brass); color: var(--brass); opacity: .35; pointer-events: none; }
+body.busy #keys kbd.act { opacity: 1; pointer-events: auto; }
+body.busy #keys kbd.act:hover { color: var(--paper-ink); background: var(--brass); }
+#keys kbd#kStop { border-color: #a4583f; color: #c9765a; }
+body.busy #keys kbd#kStop:hover { color: #fff; background: #a4583f; border-color: #a4583f; }
 #thumb { height: 9vh; aspect-ratio: 4/3; object-fit: cover; border-radius: 4px; border: 1px solid var(--rule); }
 
 /* ---------------- right: SO Claus, then the conversation ---------------- */
@@ -134,6 +142,9 @@ body.busy #now::before { background: var(--brass); } body.offline #now::before {
       <kbd data-scene="1" title="Task 1">1</kbd><kbd data-scene="2" title="Task 2">2</kbd><kbd data-scene="3" title="Task 3">3</kbd>
       <kbd id="kAuto" title="Scene follows the running skill">A</kbd><span class="gap"></span>
       <kbd data-mode="v1" title="Full">V</kbd><kbd data-mode="v2" title="Lifeboat">C</kbd><kbd data-mode="v3" title="Zero risk">Z</kbd>
+      <span class="gap"></span>
+      <kbd id="kDone" class="act" title="This step is done — move on (Enter)">↵ done</kbd>
+      <kbd id="kStop" class="act" title="Stop everything (Esc)">stop</kbd>
     </div>
   </footer>
 </main>
@@ -390,9 +401,23 @@ document.querySelectorAll("kbd[data-mode]").forEach((b) => { b.classList.toggle(
 $("#kAuto").onclick = () => setAuto(!ui.auto);
 $("#orb").onclick = toggleVoice;
 $("#orb").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleVoice(); } };
+// Nothing ends a step on its own, so these are how a step ends: the same two
+// controls as the terminal, and Enter means the same thing in both.
+async function endStep(path, what) {
+  const d = await getJSON(path, 8000);
+  line("agent", (d && d.spoken) || `Could not ${what} — is the server still up?`, "SO Claus");
+  poll();
+}
+$("#kDone").onclick = () => endStep("next", "finish this step");
+$("#kStop").onclick = () => endStep("stop", "stop");
+
 addEventListener("keydown", (e) => {
   if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
+  // The orb handles Enter and Space itself when it has focus, so leave it alone.
+  const onOrb = document.activeElement && document.activeElement.id === "orb";
+  if (k === "escape") { e.preventDefault(); return void endStep("stop", "stop"); }
+  if (k === "enter" && !onOrb && LIVE && ui.busy) { e.preventDefault(); return void endStep("next", "finish this step"); }
   if (k === "1" || k === "2" || k === "3") setScene(+k);
   else if (k === "v") goMode("v1"); else if (k === "c") goMode("v2"); else if (k === "z") goMode("v3");
   else if (k === "a" && LIVE) setAuto(!ui.auto);

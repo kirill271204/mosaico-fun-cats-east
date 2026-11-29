@@ -770,7 +770,12 @@ def main() -> None:
     else:
         print("[voice] not publishing runs to Mosaico: set MOSAICO_AUTOPUBLISH=1 "
               "in .env to turn it on")
-    httpd.serve_forever()
+    try:
+        httpd.serve_forever()
+    finally:
+        # A warm session holds the motor bus and the cameras, so it has to be told
+        # to let go; without this the next start cannot connect to the arm.
+        RUNNER.shutdown()
 
 
 if __name__ == "__main__":

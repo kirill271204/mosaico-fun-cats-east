@@ -81,6 +81,7 @@ def _run_steps(steps: list[Skill], order: str = "") -> int:
         if not result.ok:
             print(f"stopping here: {len(steps) - i} step(s) not run")
             return 1
+    runner.shutdown()
     print("\nGrade it:  uv run python -m orchestrator.cli mark success|failure")
     return 0
 
@@ -136,6 +137,7 @@ def main(argv: list[str]) -> int:
         if sys.stdin.isatty():
             print("Press Enter to call it done and stop early.")
         result = runner.run(skill, source="cli")
+        runner.shutdown()
         print(f"\n{result.stopped_by} in {result.duration_s}s  run_id={result.run_id}")
         print(f"SPOKEN: {result.spoken}")
         print("Grade it:  uv run python -m orchestrator.cli mark success|failure")

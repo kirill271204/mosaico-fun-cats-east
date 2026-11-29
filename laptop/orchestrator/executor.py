@@ -39,7 +39,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 
-from . import grasp, homing, journal
+from . import grasp, homing, journal, warmclient
 from .config import LAPTOP_DIR, Registry, Skill, load_registry, rehearsal, setting
 from .settle import SETTLED, SettleConfig
 
@@ -163,6 +163,15 @@ def build_command(skill: Skill, cameras: str, duration: float,
 
 
 class SkillRunner:
+    """One arm, one skill at a time, through one of two backends.
+
+    `_launch_subprocess` is the default: a fresh `lerobot-rollout` per skill, which
+    costs its startup every time but cannot leave anything behind. `_launch_warm`
+    keeps one process connected to the arm for the whole session and only swaps the
+    policy, which is most of that startup saved -- and is behind ROLLOUT_WARM=1
+    because one process holding the serial port all session is a different risk.
+    """
+
     """Serialises skill execution: one arm, so one skill at a time."""
 
     def __init__(self, registry: Registry | None = None) -> None:
@@ -173,6 +182,10 @@ class SkillRunner:
         self._abort = threading.Event()
         # "that one is done, move on" -- distinct from _abort, which drops the queue.
         self._advance = threading.Event()
+        # The warm session, when ROLLOUT_WARM is on: one connected robot for the whole
+        # run instead of one per skill. None means the subprocess path, which is both
+        # the default and the fallback.
+        self._warm: warmclient.Worker | None = None
         self.last_result: Result | None = None
 
     @property
@@ -189,10 +202,13 @@ class SkillRunner:
     def abort(self) -> bool:
         """Stop the running skill. Returns False if nothing was running."""
         self._abort.set()
-        proc, cur = self._proc, self._current
-        if proc is None or cur is None:
+        if self._current is None:
             return False
-        self._stop(proc)
+        if self._warm is not None and self._warm.alive:
+            return self._warm.abort()
+        if self._proc is None:
+            return False
+        self._stop(self._proc)
         return True
 
     def advance(self) -> Skill | None:
@@ -207,12 +223,54 @@ class SkillRunner:
 
         Returns the skill that was ended, or None if nothing was running.
         """
-        proc, cur = self._proc, self._current
-        if proc is None or cur is None:
+        cur = self._current
+        if cur is None:
             return None
         self._advance.set()
-        self._stop(proc)
+        if self._warm is not None and self._warm.alive:
+            return cur if self._warm.advance() else None
+        if self._proc is None:
+            return None
+        self._stop(self._proc)
         return cur
+
+    def shutdown(self) -> None:
+        """Release the warm session's hardware. Safe to call when there is none."""
+        if self._warm is not None:
+            self._warm.close()
+            self._warm = None
+
+    def _launch_warm(self, skill: Skill, cameras: str, duration: float,
+                     settle: SettleConfig | None, budget: float,
+                     marks: dict[str, float]) -> tuple[str, int | None, str] | None:
+        """Run the skill in the warm session. None means "fall back to a subprocess"."""
+        try:
+            if self._warm is None or not self._warm.alive:
+                self._warm = warmclient.Worker(
+                    warmclient.bootstrap_config(skill, cameras, duration))
+            gate = settle.gate * duration if settle is not None else 0.0
+            result = self._warm.run(skill, duration, settle, gate, budget)
+        except Exception as exc:
+            print(f"[warm] unusable ({exc!r}); falling back to a fresh rollout",
+                  flush=True)
+            self.shutdown()
+            return None
+
+        stopped_by = str(result.get("stopped_by") or "error")
+        if stopped_by == "error":
+            # A session that has failed mid-segment may have lost the bus, so it is
+            # dropped rather than reused, and this skill is retried the old way.
+            print(f"[warm] job failed, dropping the session: "
+                  f"{str(result.get('detail'))[:200]}", flush=True)
+            self.shutdown()
+            return None
+
+        if (startup := result.get("startup_s")) is not None:
+            marks["warm_startup_s"] = float(startup)
+        if stopped_by == "settled":
+            marks["settled"] = time.monotonic()
+            stopped_by = "finished"
+        return stopped_by, 0, str(result.get("detail") or "")
 
     def run(self, skill: Skill, source: str = "voice", order: str = "",
             timeout_s: float | None = None) -> Result:
@@ -264,15 +322,33 @@ class SkillRunner:
             # life. The settings travel as environment variables, since the rollout's
             # own argument parser owns the command line.
             settle = self.registry.settle_for(skill) if not rehearsal() else None
-            cmd = build_command(skill, cameras, duration, settle)
-            env = {**os.environ, "HF_HUB_OFFLINE": "1"}
-            if settle is not None:
-                env.update(settle.env(gate_s=round(settle.gate * duration, 1)))
-            print(f"[executor] {skill.key}: {' '.join(cmd)}", flush=True)
+            warm = warmclient.enabled() and not rehearsal()
+            print(f"[executor] {skill.key}: {skill.task!r} for {duration:.0f}s"
+                  + (" (warm session)" if warm else ""), flush=True)
 
             start = time.monotonic()
             marks: dict[str, float] = {}
             stopped_by, rc, detail = "finished", None, ""
+
+            # The warm session first, when it is on. It returns None if it is not
+            # usable, and then this falls through to a fresh rollout -- so a broken
+            # worker costs one skill's startup, not the demo.
+            warm_out = None
+            if warm:
+                warm_out = self._launch_warm(skill, cameras, duration, settle,
+                                             budget, marks)
+            if warm_out is not None:
+                stopped_by, rc, detail = warm_out
+                elapsed = round(time.monotonic() - start, 1)
+                self._current = None
+                return self._record(skill, rec, stopped_by, rc, detail, elapsed,
+                                    marks, duration, start)
+
+            cmd = build_command(skill, cameras, duration, settle)
+            env = {**os.environ, "HF_HUB_OFFLINE": "1"}
+            if settle is not None:
+                env.update(settle.env(gate_s=round(settle.gate * duration, 1)))
+            print(f"[executor] {' '.join(cmd)}", flush=True)
             try:
                 self._proc = subprocess.Popen(
                     cmd, cwd=LAPTOP_DIR, env=env,
@@ -308,55 +384,66 @@ class SkillRunner:
                 elapsed = round(time.monotonic() - start, 1)
                 self._proc, self._current = None, None
 
-            if self._advance.is_set():
-                stopped_by = "confirmed"
-            elif self._abort.is_set():
-                stopped_by = "aborted"
+            return self._record(skill, rec, stopped_by, rc, detail, elapsed, marks,
+                                duration, start)
 
-            rec.duration_s = elapsed
+    def _record(self, skill: Skill, rec, stopped_by: str, rc: int | None,
+                detail: str, elapsed: float, marks: dict[str, float],
+                duration: float, start: float) -> Result:
+        """Journal, grade and narrate a finished run. Shared by both backends."""
+        if self._advance.is_set():
+            stopped_by = "confirmed"
+        elif self._abort.is_set():
+            stopped_by = "aborted"
+
+        rec.duration_s = elapsed
+        # The warm session reports its own load time; a fresh rollout is timed from
+        # the line where its control loop starts.
+        if "warm_startup_s" in marks:
+            rec.startup_s = round(marks["warm_startup_s"], 1)
+        elif "moving" in marks:
+            rec.startup_s = round(marks["moving"] - start, 1)
+        if rec.startup_s is not None:
+            print(f"[executor] startup {rec.startup_s}s, then "
+                  f"{elapsed - rec.startup_s:.1f}s moving", flush=True)
+        if "settled" in marks:
+            rec.settled = True
             if "moving" in marks:
-                rec.startup_s = round(marks["moving"] - start, 1)
-                moved = rec.duration_s - rec.startup_s
-                print(f"[executor] startup {rec.startup_s}s, then {moved:.1f}s moving",
-                      flush=True)
-            if "settled" in marks:
-                rec.settled = True
-                moving_for = marks["settled"] - marks.get("moving", start)
-                saved = duration - moving_for
+                saved = duration - (marks["settled"] - marks["moving"])
                 print(f"[executor] stopped early: the arm settled back, "
                       f"{max(0.0, saved):.1f}s before the duration ran out", flush=True)
-            rec.outcome = {"finished": "unknown", "confirmed": "unknown",
-                           "timeout": "unknown", "aborted": "aborted",
-                           "error": "error"}[stopped_by]
-            rec.notes = detail.splitlines()[-1][:200] if stopped_by == "error" and detail else ""
+        rec.outcome = {"finished": "unknown", "confirmed": "unknown",
+                       "timeout": "unknown", "aborted": "aborted",
+                       "error": "error"}[stopped_by]
+        rec.notes = detail.splitlines()[-1][:200] if stopped_by == "error" and detail else ""
 
-            spoken = {
-                "finished": f"Done, I finished {skill.doing}.",
-                "confirmed": f"Right, {skill.doing} is done.",
-                "timeout": "That is as far as I got in the time I allow myself.",
-                "aborted": "Stopped.",
-                "error": "Something went wrong while I was moving.",
-            }[stopped_by]
+        spoken = {
+            "finished": f"Done, I finished {skill.doing}.",
+            "confirmed": f"Right, {skill.doing} is done.",
+            "timeout": "That is as far as I got in the time I allow myself.",
+            "aborted": "Stopped.",
+            "error": "Something went wrong while I was moving.",
+        }[stopped_by]
 
-            # Ask the gripper what actually happened. Only a failure it can see gets
-            # graded automatically -- see grasp.py for why "empty" is not proof of
-            # success. A human `mark` later still overrides this.
-            if stopped_by in ("finished", "confirmed", "timeout") and not rehearsal():
-                g = grasp.check(self.registry.grasp)
-                rec.gripper_pos = g.value
-                print(f"[executor] grasp: {g.verdict} ({g.detail})", flush=True)
-                auto_outcome, auto_spoken = grasp.grade(skill, g)
-                if auto_outcome:
-                    rec.outcome, rec.graded_by = auto_outcome, "gripper"
-                    rec.notes = (rec.notes + " " + g.detail).strip()
-                if auto_spoken:
-                    spoken += " " + auto_spoken
+        # Ask the gripper what actually happened. Only a failure it can see gets
+        # graded automatically -- see grasp.py for why "empty" is not proof of
+        # success. A human `mark` later still overrides this.
+        if stopped_by in ("finished", "confirmed", "timeout") and not rehearsal():
+            g = grasp.check(self.registry.grasp)
+            rec.gripper_pos = g.value
+            print(f"[executor] grasp: {g.verdict} ({g.detail})", flush=True)
+            auto_outcome, auto_spoken = grasp.grade(skill, g)
+            if auto_outcome:
+                rec.outcome, rec.graded_by = auto_outcome, "gripper"
+                rec.notes = (rec.notes + " " + g.detail).strip()
+            if auto_spoken:
+                spoken += " " + auto_spoken
 
-            journal.append(rec)
-            self.last_result = Result(rec.run_id, skill.name, skill.object, elapsed,
-                                      stopped_by, rc, spoken, detail,
-                                      rec.graded_by, rec.gripper_pos)
-            return self.last_result
+        journal.append(rec)
+        self.last_result = Result(rec.run_id, skill.name, skill.object, elapsed,
+                                  stopped_by, rc, spoken, detail,
+                                  rec.graded_by, rec.gripper_pos)
+        return self.last_result
 
     # ------------------------------------------------------------------ internals
     def _stop(self, proc: subprocess.Popen) -> None:

@@ -331,6 +331,8 @@ lights. Turn each one on when you have measured it.
 | `executor.py` | run one rollout, bounded in time | `build_command()` is the only place rollout flags live; it also times the startup overhead into the journal as `startup_s` |
 | `settle.py` | decide when a policy has finished | the rest posture alone is not enough — it is also where the arm STARTS. Read the docstring before changing the condition |
 | `runner.py` | `lerobot-rollout` plus the settle watchdog | the only place that can see the arm mid-rollout; with no settle pose set it is lerobot's own entry point exactly |
+| `warm.py` | one rollout process, many policies | connects the arm once and swaps `ctx.policy` per skill. `strategy.setup()` only binds the engine; `teardown()` is what disconnects, so it runs once at exit |
+| `warmclient.py` | the orchestrator's half of that | spawns the worker, one job per skill, and falls back to a fresh rollout whenever it is unusable |
 | `homing.py` | scripted joint move to `[home.pose]` | `connect(calibrate=False)` is mandatory — `calibrate=True` calls `input()` and hangs the thread forever |
 | `grasp.py` | the gripper as a grasp sensor | trusted in one direction only; read the HONEST LIMIT docstring |
 | `vision.py` | read the cube tower off the front camera | the one task where a match *is* proof of success |

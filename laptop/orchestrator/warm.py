@@ -35,33 +35,6 @@ rollout's own logging:
 Control lines are read by a separate thread, so `advance` arrives while a segment is
 running rather than after it.
 
-INCOMPLETE -- NOTHING USES THIS YET. The worker itself is written and imports
-cleanly, but two pieces are missing, so `ROLLOUT_WARM` is not wired to anything and
-the executor still always spawns a fresh `lerobot-rollout`. Nothing here can affect
-a demo until that changes.
-
-What is left, with the findings that cost the time:
-
- 1. **Bootstrapping the config.** `RolloutConfig.__post_init__` raises
-    "--policy.path is required for rollout", so the worker cannot start policy-less;
-    it has to be bootstrapped with the FIRST skill's policy and swap from there
-    (`ensure()` already handles that shape). But draccus will not decode
-    `{"policy": {"path": "..."}}` -- it wants the choice key:
-    `{"policy": {"type": "act", "pretrained_path": "<dir>"}}`. Read the type out of
-    the checkpoint's `config.json` and pass both. `__post_init__` also resolves the
-    device by dereferencing `self.policy.device`, which is why `device` is filled in
-    from `auto_select_torch_device()` before decoding.
- 2. **The executor backend.** Factor the "launch, relay, wait" middle of
-    `SkillRunner.run()` into two implementations: the current subprocess one and a
-    warm one that writes a job line, relays output until the `__WARM__` result, and
-    sends `{"cmd": "advance"}` / `{"cmd": "abort"}` for advance()/abort(). Everything
-    around it -- homing, the journal, grading, the spoken line -- is unchanged. Fall
-    back to a fresh subprocess if the worker has died, and recycle the worker on any
-    `stopped_by: error`, because a session that has lost the bus cannot be trusted.
-
-Expected payoff, from the measurements in executor.py: about 10 s of startup per
-step down to roughly 1 s, so ~27 s off a three-step tower.
-
 THE HAZARD, stated plainly: one process now holds the serial port for the whole
 session, so a crash mid-segment leaves the bus to be reclaimed by the next start
 rather than by this process's own teardown. That is why the subprocess path is still
@@ -93,9 +66,8 @@ from lerobot.utils.process import ProcessSignalHandler
 from lerobot.scripts import lerobot_rollout as _lerobot_rollout  # noqa: F401
 
 from .settle import SETTLED, SettleConfig, Settler
+from .warmclient import READY, RESULT
 
-RESULT = "__WARM__"
-READY = "__WARM_READY__"
 SAMPLE_INTERVAL_S = 1 / 30
 
 
@@ -125,28 +97,30 @@ class Session:
 
     # ---------------------------------------------------------------- lifecycle
     def ensure(self, policy_path: str, task: str) -> float:
-        """Connect on the first job; afterwards only swap the policy. Returns seconds."""
+        """Connect on the first job; afterwards only swap the policy. Returns seconds.
+
+        The config arrives already carrying a policy, because
+        RolloutConfig.__post_init__ refuses to build without one -- so the caller
+        bootstraps the worker with the first skill's checkpoint. If the first job
+        asks for that same one, there is nothing to swap.
+        """
         t0 = time.monotonic()
         if self.ctx is None:
-            self.cfg.policy = PreTrainedConfig.from_pretrained(policy_path)
-            self.cfg.policy.pretrained_path = policy_path
             self.cfg.task = task
-            log(f"connecting the robot and loading {Path(policy_path).parent.parent.parent.name}")
+            log(f"connecting the robot, two cameras and {Path(policy_path).parts[-4]}")
             self.ctx = build_rollout_context(self.cfg, self.segment_stop)
             self.strategy = create_strategy(self.cfg.strategy)
             self.strategy.setup(self.ctx)
-            self.policy_path = policy_path
-            log(f"connected; hardware stays up until I am told to quit "
-                f"({time.monotonic() - t0:.1f}s)")
-            return time.monotonic() - t0
+            self.policy_path = str(self.cfg.policy.pretrained_path)
+            log(f"connected in {time.monotonic() - t0:.1f}s; the hardware stays up "
+                f"until I am told to quit")
 
         if policy_path != self.policy_path:
+            log(f"swapping to {Path(policy_path).parts[-4]}, robot stays connected")
             self.swap(policy_path, task)
-            return time.monotonic() - t0
-
-        # Same policy as last time: nothing to load at all.
-        self.ctx.policy.inference.set_task(task)
-        log("same policy as the last job, nothing to load")
+        else:
+            self.ctx.policy.inference.set_task(task)
+            log("same policy as the last job: nothing to load")
         return time.monotonic() - t0
 
     def swap(self, policy_path: str, task: str) -> None:

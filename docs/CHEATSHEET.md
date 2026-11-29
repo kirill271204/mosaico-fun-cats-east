@@ -38,11 +38,16 @@ it serves the agent id.
 | **D** | test bar: fake a busy skill and fake speech, no arm needed |
 | **1 2 3** | force the Task 1 / 2 / 3 scene (normally follows the running skill) |
 | **A** | lock / unlock automatic scene switching |
+| **M** or the **mic** button | mute / unmute the microphone — use it between questions so room noise does not reach the agent |
 | **Enter** | this step is done — move on. Same key, same meaning as the terminal |
 | **Esc** | stop everything and drop the queue |
 | **V** | full version — the one to use |
 | **C** | fallback: scene + SO Claus only, no Mosaico row |
 | **Z** | last resort: static image + official ElevenLabs widget |
+
+When the mic is muted the screen says so in three places at once — the status line reads
+**MIC MUTED**, the portrait goes grey, and the button turns red. A dead mic that looks live
+wastes a judge's question, so it is deliberately hard to miss.
 
 While the page is live, **do not also talk to the agent from the ElevenLabs dashboard** —
 that is two conversations into one robot.

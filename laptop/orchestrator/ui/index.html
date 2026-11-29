@@ -75,6 +75,14 @@ body.busy #keys kbd.act { opacity: 1; pointer-events: auto; }
 body.busy #keys kbd.act:hover { color: var(--paper-ink); background: var(--brass); }
 #keys kbd#kStop { border-color: #a4583f; color: #c9765a; }
 body.busy #keys kbd#kStop:hover { color: #fff; background: #a4583f; border-color: #a4583f; }
+/* Mute follows the conversation, not the arm, so it has its own gate. */
+#keys kbd#kMute { opacity: .35; pointer-events: none; }
+body.awake #keys kbd#kMute { opacity: 1; pointer-events: auto; }
+body.awake #keys kbd#kMute:hover { color: var(--paper-ink); background: var(--brass); }
+body.muted #keys kbd#kMute { color: #fff; background: #a4583f; border-color: #a4583f; opacity: 1; }
+/* and loudly, everywhere: a dead mic that looks live wastes a judge's question */
+body.muted #orb { filter: grayscale(1) brightness(.75); }
+body.muted #nowText::after { content: " \00b7 MIC MUTED"; color: #c9765a; }
 #thumb { height: 9vh; aspect-ratio: 4/3; object-fit: cover; border-radius: 4px; border: 1px solid var(--rule); }
 
 /* ---------------- right: SO Claus, then the conversation ---------------- */
@@ -143,6 +151,7 @@ body.busy #keys kbd#kStop:hover { color: #fff; background: #a4583f; border-color
       <kbd id="kAuto" title="Scene follows the running skill">A</kbd><span class="gap"></span>
       <kbd data-mode="v1" title="Full">V</kbd><kbd data-mode="v2" title="Lifeboat">C</kbd><kbd data-mode="v3" title="Zero risk">Z</kbd>
       <span class="gap"></span>
+      <kbd id="kMute" class="act" title="Mute the microphone (M)">mic</kbd>
       <kbd id="kDone" class="act" title="This step is done — move on (Enter)">↵ done</kbd>
       <kbd id="kStop" class="act" title="Stop everything (Esc)">stop</kbd>
     </div>
@@ -172,7 +181,7 @@ document.body.dataset.mode = MODE;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const $ = (s) => document.querySelector(s);
-const ui = { scene: +params.get("scene") || 1, auto: true, jaw: {}, busy: false, mock: null, speaking: false, awake: false,
+const ui = { scene: +params.get("scene") || 1, auto: true, jaw: {}, busy: false, mock: null, speaking: false, awake: false, muted: false,
              lastSkill: null, lastRunId: null, lastOutcome: null, conv: null, fakeTalkUntil: 0, vol: 0 };
 
 // ---------------------------------------------------------------- assets
@@ -298,7 +307,12 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 const pretty = (k) => (k || "").replace(/^pick_and_box:?/, "packing the ").replace(/^stack_cube:?/, "stacking ")
   .replace(/^push_stack/, "pushing the tower").replace(/^place_on_rack:?/, "placing on the rack ").replace(/_/g, " ").trim();
 const state = (t) => ($("#state").textContent = t);
-function restState() { state(!ui.awake ? "Asleep. Press S to wake me." : ui.speaking ? "Speaking" : "Listening, in any language"); }
+function restState() {
+  document.body.classList.toggle("awake", !!ui.awake);
+  state(!ui.awake ? "Asleep. Press S to wake me."
+        : ui.muted ? "Muted — press M when you want me to hear you"
+        : ui.speaking ? "Speaking" : "Listening, in any language");
+}
 
 // ---------------------------------------------------------------- server state
 async function getJSON(url, ms = 2500) {
@@ -365,7 +379,8 @@ async function toggleVoice() {
     ui.conv = await ElevenLabsClient.Conversation.startSession({
       agentId,
       onConnect: () => { ui.awake = true; sfx("wake"); restState(); },
-      onDisconnect: () => { ui.conv = null; ui.awake = ui.speaking = false; restState(); },
+      onDisconnect: () => { ui.conv = null; ui.awake = ui.speaking = ui.muted = false;
+        document.body.classList.remove("muted"); restState(); },
       onError: (msg) => state("Voice error: " + msg),
       onMessage: ({ message, role, source }) => ((role || source) === "user" ? line("user", message, "Team") : line("agent", message, "SO Claus")),
       onModeChange: ({ mode }) => { ui.speaking = mode === "speaking"; restState(); },
@@ -408,6 +423,18 @@ async function endStep(path, what) {
   line("agent", (d && d.spoken) || `Could not ${what} — is the server still up?`, "SO Claus");
   poll();
 }
+// The mic, so room noise and side conversations do not reach the agent. The SDK
+// does the muting itself (conversation.setMicMuted -> input.setMuted), so the track
+// stays attached and unmuting needs no new permission prompt.
+function setMute(on) {
+  if (!ui.conv) return;
+  ui.muted = !!on;
+  try { ui.conv.setMicMuted(ui.muted); }
+  catch (e) { ui.muted = false; state("Could not mute: " + (e && e.message || e)); return; }
+  document.body.classList.toggle("muted", ui.muted);
+  restState();
+}
+$("#kMute").onclick = () => setMute(!ui.muted);
 $("#kDone").onclick = () => endStep("next", "finish this step");
 $("#kStop").onclick = () => endStep("stop", "stop");
 
@@ -423,6 +450,7 @@ addEventListener("keydown", (e) => {
   else if (k === "a" && LIVE) setAuto(!ui.auto);
   else if (k === "d" && LIVE) $("#debug").classList.toggle("hidden");
   else if (k === "s" && LIVE) toggleVoice();
+  else if (k === "m" && LIVE) setMute(!ui.muted);
 });
 
 // ---------------------------------------------------------------- start

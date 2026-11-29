@@ -85,6 +85,8 @@ def _drain() -> None:
             _history.append({"run_id": result.run_id, "skill": result.skill,
                              "object": result.object, "stopped_by": result.stopped_by,
                              "duration_s": result.duration_s, "spoken": result.spoken})
+        # `confirmed` counts as ok, so a step the operator ended by hand carries the
+        # queue on; only a real failure drops the rest.
         if not result.ok:
             _clear_queue()
             return
@@ -472,6 +474,45 @@ def t_retry(body: dict) -> dict:
     return {"ok": True, "spoken": f"Trying {skill.spoken_name} again."}
 
 
+def t_next(body: dict) -> dict:
+    """'That one is done, carry on.' -- the manual end to a step.
+
+    ACT has no idea when it has finished and keeps emitting actions for its whole
+    duration, so the person watching knows before the robot does. This ends the step
+    cleanly and lets the queue run straight on, which is the difference between it
+    and `stop`: stop means the whole plan is off.
+
+    Optionally grades the step it ends, so "yes, done" is one call rather than two.
+    """
+    ended = RUNNER.advance()
+    if ended is None:
+        with _queue_lock:
+            waiting = list(_pending)
+        if waiting:
+            return {"ok": False, "spoken": "I am not moving at the moment. The next "
+                                           "step should start by itself."}
+        return {"ok": False, "spoken": "I am not running anything to finish."}
+
+    graded = None
+    if raw := str(body.get("outcome") or "").strip():
+        # The spoken "yes that is done" carries a verdict as often as not; taking it
+        # here saves the operator a second turn while the next step is starting.
+        if outcome := _read_outcome(raw):
+            last = journal.last()
+            if last is not None:
+                journal.mark(last["run_id"], outcome, raw, graded_by="human")
+                graded = outcome
+
+    with _queue_lock:
+        upcoming = [k.spoken_name for key in _pending if (k := REGISTRY.by_key(key))]
+    spoken = f"Right, {ended.doing} is done."
+    if graded:
+        spoken += f" Logged as a {graded}."
+    spoken += f" Moving on to {_listing(upcoming[:1])}." if upcoming else " Nothing queued after it."
+    return {"ok": True, "ended": ended.key, "graded": graded,
+            "pending": upcoming, "spoken": spoken}
+
+
 def t_stop(_: dict) -> dict:
     """"Stop" has to mean stop everything, not just the step in flight -- otherwise
     the next queued skill starts a second later and the person says it again."""
@@ -574,6 +615,7 @@ TOOLS = {
     "verify_stack": t_verify_stack,
     "run_skill": t_run_skill,
     "run_sequence": t_run_sequence,
+    "next": t_next,
     "plan_and_run": t_plan_and_run,
     "status": t_status,
     "mark": t_mark,

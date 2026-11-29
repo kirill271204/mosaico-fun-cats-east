@@ -117,6 +117,17 @@ SPECS: tuple[ToolSpec, ...] = (
                   "With skill: which variant that run was about.")),
               Param("notes", False, lambda r: (
                   "Anything else they said about why, if not already in outcome.")))),
+    ToolSpec("next", CORE,
+             lambda r: ("End the step that is running because it has finished, and let "
+                        "the next one start. Use this the moment the person says a step "
+                        "is done -- 'yes', 'that's it', 'done', 'next' -- because the "
+                        "arm cannot tell on its own and will otherwise keep moving for "
+                        "another several seconds. This is NOT stop: the rest of the plan "
+                        "carries on."),
+             (Param("outcome", False, lambda r: (
+                 "Optional. If the person also said how it went, pass their words here "
+                 "and it gets graded at the same time, e.g. 'yes that was clean'. Leave "
+                 "it out if they only said it was done.")),)),
     ToolSpec("stop", CORE,
              lambda r: ("Stop the arm immediately and drop anything queued. Call this "
                         "the moment anyone says stop, before saying anything back.")),

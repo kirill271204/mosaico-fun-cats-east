@@ -210,6 +210,7 @@ journal and from Mosaico.
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — how the pieces fit, and the known limits
 - [docs/CODE_TOUR.md](docs/CODE_TOUR.md) — one spoken sentence traced to a motor command, then file by file: read this before changing the orchestrator
+- [docs/CHEATSHEET.md](docs/CHEATSHEET.md) — demo day: how to launch it, every terminal command, every thing you can say.
 - [docs/VOICE_AGENT.md](docs/VOICE_AGENT.md) — wiring the ElevenLabs agent, tool by tool
 - [docs/PLAYBOOK.md](docs/PLAYBOOK.md) — what to build in what order, and how to record
 

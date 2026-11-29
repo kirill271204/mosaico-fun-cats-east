@@ -210,7 +210,8 @@ store:
 last count="1":
     uv run python -m orchestrator.cli last {{ count }}
 
-# publish every finished-and-final run that is not in Mosaico yet, one sequence each.
 # The server does this by itself when MOSAICO_AUTOPUBLISH=1; this is the manual nudge.
+
+# publish every finished run that is not in Mosaico yet, one sequence each: just publish [--dry-run]
 publish *args:
     uv run python -m orchestrator.cli publish {{ args }}

@@ -663,10 +663,12 @@ class Handler(BaseHTTPRequestHandler):
     def _ui(self, path: str) -> None:
         """The judges' screen: read-only, and only for the browser on this laptop.
 
-        A request that came through the tunnel carries X-Forwarded-For; refusing those
-        keeps the page (and the agent id it hands out) off the public URL.
+        The server listens on every interface, so the client must be this machine. The
+        tunnel's agent also connects from this machine, but marks what it forwards with
+        X-Forwarded-For; refusing those keeps the page (and the agent id it hands out)
+        off the public URL and off the venue's network.
         """
-        if self.headers.get("X-Forwarded-For"):
+        if self.client_address[0] not in ("127.0.0.1", "::1") or self.headers.get("X-Forwarded-For"):
             return self._send(403, {"error": "the judges' screen is local only"})
         if path == "/ui/config":
             return self._send(200, {"agent_id": setting("ELEVENLABS_AGENT_ID", ""),
@@ -683,7 +685,10 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:  # the screen must keep running without stats
                 return self._send(200, {"error": repr(exc)})
         if path == "/ui/vision/last_stack.png":
-            return self._file(LAPTOP_DIR / "outputs" / "vision" / "last_stack.png")
+            photo = LAPTOP_DIR.resolve() / "outputs" / "vision" / "last_stack.png"
+            if photo.resolve() != photo:   # a symlink anywhere on the way could point elsewhere
+                return self._send(404, {"error": "not found"})
+            return self._file(photo)
         rel = path.removeprefix("/ui").lstrip("/") or "index.html"
         target = (UI_DIR / rel).resolve()
         if not target.is_relative_to(UI_DIR):

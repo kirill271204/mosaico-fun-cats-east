@@ -4,8 +4,8 @@ A full-screen page next to the arm: the animated workshop scene on the left (70%
 the right (30%): the bauble that is the agent (its brass ticks move with the voice), then the
 conversation. Everything SO Claus, the team and the robot say goes in that side log, never over
 the scene: skill started, Mosaico numbers for it, done/missed. It is served by the same voice server, read-only,
-at `http://localhost:8787/ui`. Requests that come through the tunnel are refused, so the page is
-never on the public URL.
+at `http://localhost:8787/ui`. Only the browser on the Mac itself can open it: other machines on the
+venue network and requests through the tunnel get a 403, so the page is never public.
 
 ## Start it on the Mac
 
@@ -46,7 +46,7 @@ never on the public URL.
 
 ## What it reads
 
-- `GET /state` every 450 ms: the running skill (sets the scene, the jingle or drumroll), the last
+- `GET /state` once a second (each call re-reads the whole rollout journal, so do not poll faster): the running skill (sets the scene, the jingle or drumroll), the last
   run's outcome (success/oops card and sound), and on Task 3 the tower photo
   `outputs/vision/last_stack.png` from `verify_stack`.
 - `GET /ui/stats?key=<skill>`: the skill's recent success rate (journal) and its dataset's episode

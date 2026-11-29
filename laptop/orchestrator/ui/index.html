@@ -300,7 +300,7 @@ async function poll() {
   const st = ui.mock && performance.now() < ui.mock.until ? ui.mock.state : real;
   document.body.classList.toggle("offline", !real && !ui.mock);
   if (st) applyState(st);
-  setTimeout(poll, 450);
+  setTimeout(poll, 1000);   // /state re-reads the whole rollout journal: once a second is plenty
 }
 function applyState(st) {
   const skill = st.busy ? st.current_skill : null;

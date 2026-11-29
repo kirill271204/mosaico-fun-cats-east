@@ -134,6 +134,14 @@ rehearse:
 # Watch one run per skill first: `just skill stack_cube purple_first` prints
 # "stopped early: the arm settled back, N.Ns before the duration ran out".
 
+# The ElevenLabs dashboard is filled in by hand, so its idea of what the robot can do
+# drifts away from skills.toml silently -- a stale `object` description does not error,
+# the agent just keeps offering figurines that are not there. This generates the text.
+
+# print the ElevenLabs tool configuration to paste: just agent-tools [--core] [--json]
+agent-tools *args:
+    uv run python -m orchestrator.cli agent-tools {{ args }}
+
 # which sub-skills and sequences are registered, and which have a trained policy
 skills:
     uv run python -m orchestrator.cli skills

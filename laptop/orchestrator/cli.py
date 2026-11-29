@@ -11,6 +11,7 @@
     uv run python -m orchestrator.cli store
     uv run python -m orchestrator.cli last [count]
     uv run python -m orchestrator.cli publish [--dry-run]
+    uv run python -m orchestrator.cli agent-tools [--core] [--json]
     uv run python -m orchestrator.cli home
     uv run python -m orchestrator.cli capture-home
     uv run python -m orchestrator.cli capture-grasp
@@ -26,7 +27,7 @@ from __future__ import annotations
 import json
 import sys
 
-from . import bridge, grasp, homing, journal, publisher, vision
+from . import agent, bridge, grasp, homing, journal, publisher, vision
 from .config import Registry, Skill, load_registry, setting
 from .executor import SkillRunner
 from .planner import plan
@@ -119,6 +120,18 @@ def main(argv: list[str]) -> int:
         if p.sequence is not None:
             print(f"sequence: {p.sequence.name}")
         return _run_steps(p.steps, order=" ".join(args))
+
+    if cmd in ("agent-tools", "agent"):
+        if "--json" in args:
+            print(agent.schemas(registry))
+            return 0
+        tiers = (agent.CORE,) if "--core" in args else (agent.CORE, agent.STRONG,
+                                                        agent.OPTIONAL)
+        print(agent.render(registry, tiers=tiers))
+        print()
+        print("Paste each block into Agent settings -> Add Tool -> Webhook.")
+        print("Re-run this after changing skills.toml: the object lists come from it.")
+        return 0
 
     if cmd == "last":
         from .server import t_last_run      # the narration lives with the tools

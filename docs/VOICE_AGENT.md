@@ -180,6 +180,19 @@ valid order, and an agent that reorders them sweeps cubes off the table. `run_se
 takes that decision away from the LLM: it picks *which* tower, never the order inside
 one. `stack_cube` stays exposed so a judge can still ask for a single move.
 
+### Generate the configuration rather than writing it
+
+```bash
+just agent-tools          # every tool, paste-ready, grouped by how much it matters
+just agent-tools --core   # just the six the demo cannot run without
+just agent-tools --json   # the same parameter descriptions as JSON schemas
+```
+
+The object lists in those descriptions come from `skills.toml`, so they are right by
+construction. **Re-run it after any change to the registry.** A stale `object`
+description is the worst kind of bug here: it does not error, the agent simply keeps
+offering a figurine that no longer exists, in front of a judge.
+
 ### Adding one in the dashboard
 
 Agent settings → **Add Tool** → Tool Type **Webhook**, then:

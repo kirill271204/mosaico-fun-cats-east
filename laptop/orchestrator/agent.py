@@ -26,7 +26,11 @@ from .speech import listing, said
 
 CORE = "core"           # the demo does not work without these
 STRONG = "strong"       # what makes it answer a judge well
-OPTIONAL = "optional"   # nice if the dashboard has room
+# Deliberately NOT attached for this demo -- the three sensor tools. They work and
+# they stay reachable from the terminal (`just home`, `just grasp`, `just verify`),
+# but the demo is graded by people, and a sensor that is confidently wrong in front
+# of a judge is worse than no sensor. `--all` prints them if that changes.
+OPTIONAL = "optional"
 NEVER = "never"         # exists for the typed path; do not attach
 
 
@@ -164,7 +168,7 @@ def base_url() -> str:
     return f"https://{domain}" if domain else "https://<your-ngrok-domain>"
 
 
-def render(reg: Registry, tiers: tuple[str, ...] = (CORE, STRONG, OPTIONAL)) -> str:
+def render(reg: Registry, tiers: tuple[str, ...] = (CORE, STRONG)) -> str:
     """The paste-ready dashboard configuration, tier by tier."""
     out: list[str] = []
     url = base_url()
@@ -178,7 +182,7 @@ def render(reg: Registry, tiers: tuple[str, ...] = (CORE, STRONG, OPTIONAL)) -> 
     # may not, and an unencoded space breaks the request line.
     headings = {CORE: "CORE -- the demo does not work without these",
                 STRONG: "STRONG -- what makes it answer a judge well",
-                OPTIONAL: "OPTIONAL -- if the dashboard has room",
+                OPTIONAL: "NOT FOR THIS DEMO -- the sensor tools, terminal only",
                 NEVER: "DO NOT ATTACH"}
     for tier in tiers:
         specs = [s for s in SPECS if s.tier == tier]

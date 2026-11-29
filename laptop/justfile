@@ -138,7 +138,7 @@ rehearse:
 # drifts away from skills.toml silently -- a stale `object` description does not error,
 # the agent just keeps offering figurines that are not there. This generates the text.
 
-# print the ElevenLabs tool configuration to paste: just agent-tools [--core] [--json]
+# print the ElevenLabs tool configuration to paste: just agent-tools [--core] [--all] [--json]
 agent-tools *args:
     uv run python -m orchestrator.cli agent-tools {{ args }}
 

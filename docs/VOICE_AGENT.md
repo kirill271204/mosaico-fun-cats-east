@@ -153,18 +153,12 @@ parameter instead of a query one.
 > person watching. Describe what you did, and let them tell you.
 >
 > If they ask how confident you are, or how your recent attempts went, call
-> `self_assessment`. If they ask about your training data, call `data_report`. Report those
+> `self_assessment`. If they ask about your training data, call `data_report`. If they ask
+> where the data lives or what Mosaico is, call `store_report`. Report those
 > numbers exactly as given — never estimate a success rate yourself, and if the tool says
 > runs were ungraded, say so.
 >
 > If the person says stop, call `stop` immediately and say nothing else first.
->
-> If a skill reports that it could not reach its home position, do not start another skill.
-> Say so and ask the person to check whether anything is blocking the arm.
->
-> Only if `verify_stack` is one of your tools: after a tower, you may pass the order the
-> person asked for and tell them what the camera read back, including when it says you got
-> it wrong. Do not ask about colours for any other task.
 
 ## 5. The tools
 
@@ -182,9 +176,14 @@ Configure each as `GET`; `Body` below is the argument set, passed as query param
 | `mark` | `{"outcome": "no, it dropped it"}`, or `{"outcome": "good"}`, or with `{"skill": "pick_and_box", "object": "tree"}` to grade a named run | **the grading tool.** Pass the person's words through as they are — it reads whole phrases, not an enum, and negatives win ("not a success" is a failure). Grades the last finished run unless a skill or `run_id` is named |
 | `retry` | `{}` | run the last skill again |
 | `stop` | `{}` | kill the running skill |
-| `verify_stack` | `{"expected": ["red","green","blue"]}`, bottom first; `expected` optional | reads the tower's colours off the camera and compares. A match grades the last run a success |
-| `grasp_check` | `{}` | whether the gripper is holding something, measured not guessed |
-| `go_home` | `{}` | scripted move back to the fixed start pose. Runs automatically before each skill when `[home].enabled` is set; expose it so the judge can also ask for it |
+| `verify_stack` | `{"expected": ["red","green","blue"]}`, bottom first; `expected` optional | reads the tower's colours off the camera and compares. **Not attached for this demo** — `just verify` |
+| `grasp_check` | `{}` | whether the gripper is holding something, measured not guessed. **Not attached** — `just grasp` |
+| `go_home` | `{}` | scripted move back to the fixed start pose. **Not attached** — `just home` |
+
+The three sensor tools are deliberately left off the agent. They work, and they stay
+reachable from the terminal, but this demo is graded by people: a sensor that is
+confidently wrong in front of a judge is worse than no sensor. `just agent-tools --all`
+prints their configuration if that changes.
 | `last_run` | `{}`, or `{"count": 3}`, or `{"skill": "stack_cube"}` | "how did that go?" — what was asked, which policy, how the time split between loading and moving, whether it stopped by finishing or by timing out, the grade, and the Mosaico sequence holding the record |
 | `self_assessment` | `{"skill": "pick_and_box", "last_n": 10}` — all optional | spoken success rate from the rollout journal |
 | `data_report` | `{}` | our own episodes in Mosaico, per skill, and our share of the store |

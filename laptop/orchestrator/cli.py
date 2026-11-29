@@ -125,8 +125,13 @@ def main(argv: list[str]) -> int:
         if "--json" in args:
             print(agent.schemas(registry))
             return 0
-        tiers = (agent.CORE,) if "--core" in args else (agent.CORE, agent.STRONG,
-                                                        agent.OPTIONAL)
+        if "--core" in args:
+            tiers = (agent.CORE,)
+        elif "--all" in args:
+            # Includes the sensor tools, which this demo deliberately does not attach.
+            tiers = (agent.CORE, agent.STRONG, agent.OPTIONAL)
+        else:
+            tiers = (agent.CORE, agent.STRONG)
         print(agent.render(registry, tiers=tiers))
         print()
         print("Paste each block into Agent settings -> Add Tool -> Webhook.")

@@ -54,7 +54,7 @@ never on the public URL.
 
 ## Images
 
-`assets/` holds the three 1200×896 scenes and the light masks. The talking jaw needs (request text for Antigravity in [ANTIGRAVITY_SPRITES.md](ANTIGRAVITY_SPRITES.md)), per scene,
+`assets/` holds the three 1200×896 scenes and the light masks. Talking jaw, preferred way: follow [nano_banana/PROMPTS.md](nano_banana/PROMPTS.md). Older way (request text for Antigravity in [ANTIGRAVITY_SPRITES.md](ANTIGRAVITY_SPRITES.md)): per scene,
 `scene_taskN_clean.jpg` (the scene without the lower jaw) and `claw_jaw_tN_green.png` (the jaw
 alone on flat `#00FF00`). Drop them in `assets/` and run `python scripts/make_ui_assets.py`
 (from `laptop/`): it writes `claw_jaw_tN.png`, and the page switches from the voice-driven glow to

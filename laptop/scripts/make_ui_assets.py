@@ -2,9 +2,12 @@
 
 1. Twinkle masks: the fairy-light bulbs of scenes 1 and 2, as three alpha masks per scene
    (split round-robin so the page can make them twinkle out of phase).
-2. Talking jaw: every claw_jaw_tN_green.png (the jaw alone on flat #00FF00) becomes
-   claw_jaw_tN.png with a transparent background. The page uses it, with
-   scene_taskN_clean.jpg, as soon as both files exist.
+2. Talking jaw from Nano Banana (preferred): ui/nano_banana/nano_clean_tN.png is the scene with
+   the magenta-marked jaw of input_tN.png painted out. Only the marked zone is taken from it,
+   so the rest stays the original; the jaw is cut from the ORIGINAL pixels that differ from it.
+   Writes scene_taskN_clean.jpg and claw_jaw_tN.png; see ui/nano_banana/PROMPTS.md.
+3. Talking jaw from a green screen (fallback): claw_jaw_tN_green.png (the jaw alone on flat
+   #00FF00) becomes claw_jaw_tN.png. The page uses the jaw as soon as both files exist.
 
 Re-run after replacing any image:  python scripts/make_ui_assets.py  (pillow, numpy, scipy)
 """
@@ -49,3 +52,31 @@ for green in sorted(ASSETS.glob("claw_jaw_t*_green.png")):
     target = green.with_name(green.name.replace("_green", ""))
     out.save(target)
     print(f"{green.name} -> {target.name}")
+
+NANO = ASSETS.parent / "nano_banana"
+for n in (1, 2, 3):
+    clean = next(iter(sorted(NANO.glob(f"nano_clean_t{n}.*"))), None)
+    if clean is None:
+        continue
+    orig = Image.open(ASSETS / f"scene_task{n}.jpg").convert("RGB")
+    marked = np.asarray(Image.open(NANO / f"input_t{n}.png").convert("RGB")).astype(int)
+    zone = (marked[..., 0] > 230) & (marked[..., 1] < 40) & (marked[..., 2] > 230)
+    zone_img = Image.fromarray((zone * 255).astype("uint8"))
+    nano = Image.open(clean).convert("RGB").resize(orig.size, Image.LANCZOS)
+    # the clean plate: the original everywhere, Nano Banana only inside the (feathered) zone
+    soft = zone_img.filter(ImageFilter.MaxFilter(7)).filter(ImageFilter.GaussianBlur(3))
+    plate = Image.composite(nano, orig, soft)
+    plate.save(ASSETS / f"scene_task{n}_clean.jpg", quality=92)
+    # the jaw: original pixels inside the zone that Nano Banana painted differently
+    diff = np.abs(np.asarray(orig).astype(int) - np.asarray(plate).astype(int)).sum(2) > 60
+    jaw = ndimage.binary_closing(diff & zone, iterations=3)
+    jaw = ndimage.binary_fill_holes(jaw)
+    lab, count = ndimage.label(jaw)
+    if count:
+        sizes = ndimage.sum(jaw, lab, range(1, count + 1))
+        jaw = lab == (int(np.argmax(sizes)) + 1)
+    alpha = Image.fromarray((jaw * 255).astype("uint8")).filter(ImageFilter.GaussianBlur(0.7))
+    sprite = orig.convert("RGBA")
+    sprite.putalpha(alpha)
+    sprite.save(ASSETS / f"claw_jaw_t{n}.png")
+    print(f"{clean.name} -> scene_task{n}_clean.jpg + claw_jaw_t{n}.png ({int(jaw.sum())} px of jaw)")

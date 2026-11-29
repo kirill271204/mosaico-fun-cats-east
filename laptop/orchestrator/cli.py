@@ -26,12 +26,41 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 
 from . import agent, bridge, grasp, homing, journal, publisher, vision
 from .config import Registry, Skill, load_registry, setting
 from .executor import SkillRunner
 from .planner import plan
 from .speech import said
+
+
+def _watch_for_enter(runner: SkillRunner) -> None:
+    """Press Enter to say "that one is done" while a skill is running.
+
+    ACT keeps emitting actions for its whole duration whether or not the task is
+    finished, so the person watching knows before the robot does. Pressing Enter
+    ends the step cleanly and lets the next one start, rather than waiting out the
+    remaining seconds of undirected motion.
+
+    A daemon thread blocked on stdin, so it costs nothing and dies with the process.
+    Only started on a terminal: piped into a script, stdin returns EOF immediately
+    and a loop on it would spin.
+    """
+    if not sys.stdin.isatty():
+        return
+
+    def loop() -> None:
+        while True:
+            try:
+                if sys.stdin.readline() == "":
+                    return                      # EOF: stdin closed, nothing to watch
+            except (OSError, ValueError):
+                return
+            if (ended := runner.advance()) is not None:
+                print(f"[cli] {ended.key}: confirmed done by hand", flush=True)
+
+    threading.Thread(target=loop, daemon=True, name="enter-to-advance").start()
 
 
 def _run_steps(steps: list[Skill], order: str = "") -> int:
@@ -42,6 +71,9 @@ def _run_steps(steps: list[Skill], order: str = "") -> int:
     is slower than starting again.
     """
     runner = SkillRunner()
+    _watch_for_enter(runner)
+    if sys.stdin.isatty():
+        print("Press Enter at any point to call the current step done and move on.")
     for i, skill in enumerate(steps, 1):
         print(f"\n--- step {i}/{len(steps)}: {skill.key} ---")
         result = runner.run(skill, source="cli", order=order)
@@ -99,7 +131,11 @@ def main(argv: list[str]) -> int:
         if skill is None:
             print(f"no such skill: {' '.join(args)}; known: {', '.join(registry.names())}")
             return 2
-        result = SkillRunner().run(skill, source="cli")
+        runner = SkillRunner()
+        _watch_for_enter(runner)
+        if sys.stdin.isatty():
+            print("Press Enter to call it done and stop early.")
+        result = runner.run(skill, source="cli")
         print(f"\n{result.stopped_by} in {result.duration_s}s  run_id={result.run_id}")
         print(f"SPOKEN: {result.spoken}")
         print("Grade it:  uv run python -m orchestrator.cli mark success|failure")

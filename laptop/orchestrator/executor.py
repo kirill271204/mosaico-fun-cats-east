@@ -50,7 +50,7 @@ class Result:
     skill: str
     object: str | None
     duration_s: float
-    stopped_by: str          # finished | timeout | aborted | error | not_homed
+    stopped_by: str          # finished | confirmed | timeout | aborted | error | not_homed
     returncode: int | None
     spoken: str
     detail: str = ""
@@ -61,7 +61,7 @@ class Result:
     def ok(self) -> bool:
         """The process ran to its time budget without crashing. NOT task success:
         only a human (or the judge) can say whether the toy ended up in the box."""
-        return self.stopped_by in ("finished", "timeout")
+        return self.stopped_by in ("finished", "confirmed", "timeout")
 
 
 def resolve_cameras() -> str:
@@ -171,6 +171,8 @@ class SkillRunner:
         self._proc: subprocess.Popen | None = None
         self._current: Skill | None = None
         self._abort = threading.Event()
+        # "that one is done, move on" -- distinct from _abort, which drops the queue.
+        self._advance = threading.Event()
         self.last_result: Result | None = None
 
     @property
@@ -192,6 +194,25 @@ class SkillRunner:
             return False
         self._stop(proc)
         return True
+
+    def advance(self) -> Skill | None:
+        """End the running skill as FINISHED, so the queue carries straight on.
+
+        ACT cannot tell that it is done and keeps emitting actions for the whole
+        duration, so a policy that has placed its cube at 14 seconds spends the next
+        seven waving around -- and the next step of a tower cannot start until it
+        stops. This is the person watching saying "that one is done": same clean
+        teardown as a timeout, but the outcome is not an abort and the queue is not
+        dropped.
+
+        Returns the skill that was ended, or None if nothing was running.
+        """
+        proc, cur = self._proc, self._current
+        if proc is None or cur is None:
+            return None
+        self._advance.set()
+        self._stop(proc)
+        return cur
 
     def run(self, skill: Skill, source: str = "voice", order: str = "",
             timeout_s: float | None = None) -> Result:
@@ -236,6 +257,7 @@ class SkillRunner:
             duration = timeout_s or skill.timeout_s
             budget = duration + float(setting("ROLLOUT_STARTUP_S", "45"))
             self._abort.clear()
+            self._advance.clear()
             self._current = skill
             # The check lives inside the rollout process, because nothing outside it
             # can see the arm: lerobot-rollout holds the serial port for its whole
@@ -268,7 +290,12 @@ class SkillRunner:
                 try:
                     rc = self._proc.wait(timeout=budget)
                     if rc != 0:
-                        stopped_by = "aborted" if self._abort.is_set() else "error"
+                        # A confirmed finish goes through the same SIGINT as a stop, and
+                        # the process tree can exit non-zero on the way out (uv run is a
+                        # parent, not an exec), so the intent decides the outcome here
+                        # rather than the exit code.
+                        stopped_by = ("confirmed" if self._advance.is_set()
+                                      else "aborted" if self._abort.is_set() else "error")
                 except subprocess.TimeoutExpired:
                     stopped_by = "timeout"
                     self._stop(self._proc)
@@ -281,7 +308,9 @@ class SkillRunner:
                 elapsed = round(time.monotonic() - start, 1)
                 self._proc, self._current = None, None
 
-            if self._abort.is_set():
+            if self._advance.is_set():
+                stopped_by = "confirmed"
+            elif self._abort.is_set():
                 stopped_by = "aborted"
 
             rec.duration_s = elapsed
@@ -296,12 +325,14 @@ class SkillRunner:
                 saved = duration - moving_for
                 print(f"[executor] stopped early: the arm settled back, "
                       f"{max(0.0, saved):.1f}s before the duration ran out", flush=True)
-            rec.outcome = {"finished": "unknown", "timeout": "unknown",
-                           "aborted": "aborted", "error": "error"}[stopped_by]
+            rec.outcome = {"finished": "unknown", "confirmed": "unknown",
+                           "timeout": "unknown", "aborted": "aborted",
+                           "error": "error"}[stopped_by]
             rec.notes = detail.splitlines()[-1][:200] if stopped_by == "error" and detail else ""
 
             spoken = {
                 "finished": f"Done, I finished {skill.doing}.",
+                "confirmed": f"Right, {skill.doing} is done.",
                 "timeout": "That is as far as I got in the time I allow myself.",
                 "aborted": "Stopped.",
                 "error": "Something went wrong while I was moving.",
@@ -310,7 +341,7 @@ class SkillRunner:
             # Ask the gripper what actually happened. Only a failure it can see gets
             # graded automatically -- see grasp.py for why "empty" is not proof of
             # success. A human `mark` later still overrides this.
-            if stopped_by in ("finished", "timeout") and not rehearsal():
+            if stopped_by in ("finished", "confirmed", "timeout") and not rehearsal():
                 g = grasp.check(self.registry.grasp)
                 rec.gripper_pos = g.value
                 print(f"[executor] grasp: {g.verdict} ({g.detail})", flush=True)

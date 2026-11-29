@@ -132,6 +132,12 @@ parameter instead of a query one.
 > `run_skill` returns as soon as the arm starts moving, not when it finishes. Say the
 > `spoken` sentence it gives you, then call `status` until `busy` is false.
 >
+> You cannot tell when a step has finished — the arm keeps moving for a fixed time whether
+> the job is done or not. So when the person says a step is done, in any words ("yes",
+> "that's it", "done", "next one"), call `next` immediately. That ends the step and starts
+> the one after it. Do not use `stop` for this: `stop` means the whole plan is off. If they
+> also say how it went, pass their words to `next` as `outcome` and it gets graded too.
+>
 > Always say the `spoken` field of a tool result in your own voice rather than inventing a
 > description of what happened.
 >
@@ -175,7 +181,8 @@ Configure each as `GET`; `Body` below is the argument set, passed as query param
 | `status` | `{}` | `busy`, what is running, what is left in the plan, how the last one went |
 | `mark` | `{"outcome": "no, it dropped it"}`, or `{"outcome": "good"}`, or with `{"skill": "pick_and_box", "object": "tree"}` to grade a named run | **the grading tool.** Pass the person's words through as they are — it reads whole phrases, not an enum, and negatives win ("not a success" is a failure). Grades the last finished run unless a skill or `run_id` is named |
 | `retry` | `{}` | run the last skill again |
-| `stop` | `{}` | kill the running skill |
+| `next` | `{}`, or `{"outcome": "yes that was clean"}` | **the manual end to a step.** The arm cannot tell it has finished and keeps moving for its whole duration, so the person watching says when. Ends the step cleanly and lets the queue carry on — unlike `stop`, which drops the plan |
+| `stop` | `{}` | kill the running skill and drop everything queued |
 | `verify_stack` | `{"expected": ["red","green","blue"]}`, bottom first; `expected` optional | reads the tower's colours off the camera and compares. **Not attached for this demo** — `just verify` |
 | `grasp_check` | `{}` | whether the gripper is holding something, measured not guessed. **Not attached** — `just grasp` |
 | `go_home` | `{}` | scripted move back to the fixed start pose. **Not attached** — `just home` |
@@ -232,7 +239,7 @@ Two things the ElevenLabs docs do not state, so check them in the UI: the tool r
 timeout (set it generously if offered, though nothing here blocks on the arm) and any
 cap on tools per agent. If there is a cap, drop `plan_and_run` and `grasp_check` first.
 
-For fifteen tools, the CLI is faster than fifteen dashboard forms:
+For sixteen tools, the CLI is faster than sixteen dashboard forms:
 
 ```bash
 elevenlabs tools add "run_skill" --type webhook --config-path ./tool_configs/run_skill.json

@@ -274,7 +274,7 @@ wins, so a human grade always overrides a sensor grade.
 
 ---
 
-## 4. The fifteen tools
+## 4. The sixteen tools
 
 All at `/tool/<name>`, GET or POST, every one returning a `spoken` field.
 
@@ -285,7 +285,8 @@ All at `/tool/<name>`, GET or POST, every one returning a `spoken` field.
 | `run_sequence` | **yes** | a fixed chain under one name — the whole cube tower |
 | `plan_and_run` | **yes** | one big sentence → several skills; typed-testing fallback |
 | `status` | no | poll after `run_skill`; busy / pending / last result |
-| `stop` | aborts | "stop!" — SIGINT the running process |
+| `next` | ends a step | "that one is done" — SIGINT the step, keep the queue |
+| `stop` | aborts | "stop!" — SIGINT the running process, drop the queue |
 | `retry` | **yes** | "try that again" — re-runs the last journal entry's skill |
 | `mark` | no | "good" / "no, wrong" → a human grade |
 | `go_home` | **yes** | "go back to your start position"; also the recovery move |

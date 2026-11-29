@@ -57,8 +57,9 @@ def _objects(reg: Registry, skill: str) -> str:
 
 def _skill_param(reg: Registry) -> str:
     ready = [n for n in reg.names() if any(s.name == n and s.trained for s in reg.skills)]
+    chains = listing([q.spoken_as or said(q.name) for q in reg.sequences], final="or")
     return ("Which skill to run. One of: " + ", ".join(ready) + ". "
-            "Use run_sequence instead for a whole cube tower.")
+            f"Use run_sequence instead when the person wants to {chains}.")
 
 
 def _object_param(reg: Registry) -> str:
@@ -77,9 +78,16 @@ def _object_param(reg: Registry) -> str:
 
 
 def _sequence_param(reg: Registry) -> str:
-    parts = [f"{q.name} ({q.spoken_as or said(q.name)})" for q in reg.sequences]
+    """Described from the registry, because "two stacking moves and then a push" was
+    true of the towers and became a lie the moment the shape rack was added."""
+    parts = []
+    for q in reg.sequences:
+        steps = reg.steps_for(q)
+        secs = sum(s.timeout_s for s in steps)
+        parts.append(f"{q.name} ({q.spoken_as or said(q.name)}; {len(steps)} steps, "
+                     f"about {secs / 60:.0f} minute{'' if secs < 90 else 's'})")
     return ("Which chain to run: " + "; ".join(parts) + ". "
-            "Each is two stacking moves and then a push, about a minute of motion. "
+            "These take a long time, so say what you are doing before you start. "
             "If the person has not said which, ask them.")
 
 

@@ -119,6 +119,11 @@ def t_list_skills(_: dict) -> dict:
         return {"skills": skills, "sequences": sequences, "trained": [],
                 "spoken": "I have no trained skills loaded yet."}
 
+    # A skill covered by a sequence is left out of the spoken list: the sequence
+    # names it ("put all three shapes on the rack") and the trailer below says the
+    # steps can be asked for individually, so listing all three shapes as well is
+    # the same offer three times. `worth_naming` governs the "which one?" messages
+    # instead, where the shapes do have to be named.
     in_sequence = {key for q in REGISTRY.sequences for key in q.steps}
     phrases = [q.spoken_name for q in REGISTRY.sequences
                if all(s.trained for s in REGISTRY.steps_for(q))]
@@ -154,11 +159,14 @@ def t_run_skill(body: dict) -> dict:
             asked = _said(obj) if obj else "that"
             # For a skill the sequences chain, the useful answer is the goal ("from
             # the left or from the right") rather than the four individual moves.
-            if seqs := REGISTRY.sequences_using(name):
-                offer = _listing([q.spoken_name for q in seqs], final="or")
+            offers = [q.spoken_name for q in REGISTRY.sequences_using(name)]
+            if REGISTRY.worth_naming(name):
+                offers += [f"the {_said(c)}" for c in choices
+                           if (s := REGISTRY.find(name, c)) and s.trained]
+            if offers:
                 return {"ok": False, "options": choices,
-                        "sequences": [q.name for q in seqs],
-                        "spoken": f"I do not have {asked}. I can {offer}."}
+                        "spoken": f"I do not have {asked}. I can "
+                                  f"{_listing(offers, final='or')}."}
             have = _listing([f"the {_said(c)}" for c in choices])
             return {"ok": False, "options": choices,
                     "spoken": f"I do not have {asked}. For {_said(name)} "

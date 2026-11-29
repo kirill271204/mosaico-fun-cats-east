@@ -290,6 +290,22 @@ class Registry:
         """The sequence's skills, in order. Every key resolved at load time."""
         return [s for key in seq.steps if (s := self.by_key(key))]
 
+    # Past three, a spoken list of variants stops being something anyone follows --
+    # and the skills with more than three have them because they are internal moves
+    # (stack_cube's four), not because anyone asks for them by name.
+    SPEAKABLE_VARIANTS = 3
+
+    def worth_naming(self, name: str) -> bool:
+        """Should this skill's variants be offered out loud, or just its sequences?
+
+        The difference between `place_on_rack`, whose three shapes ARE the request,
+        and `stack_cube`, whose four moves are steps of a tower that nobody asks for
+        individually. Used by everything that has to say "which one?".
+        """
+        trained = [o for o in self.objects_for(name)
+                   if (s := self.find(name, o)) and s.trained]
+        return 0 < len(trained) <= self.SPEAKABLE_VARIANTS
+
     def sequences_using(self, name: str) -> list[Sequence]:
         """Sequences that chain the given skill name -- "which tower?" for `stack_cube`."""
         want = _key(name)

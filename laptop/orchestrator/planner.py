@@ -140,20 +140,21 @@ def plan(order: str, registry: Registry) -> Plan:
                     # Asking "which one? I know purple" would be a question with one
                     # possible answer, which is just a worse way of saying yes.
                     steps.append(only)
-                elif len(seqs := registry.sequences_using(name)) == 1:
-                    sequence = seqs[0]
-                    steps = registry.steps_for(sequence)
-                elif seqs:
-                    # Several sequences chain this skill, so "stack the cubes" is a
-                    # question about which tower -- and the sequences, not the four
-                    # individual moves, are the answer a person can act on.
-                    unmatched.append(
-                        f"{word} (which one? I can "
-                        f"{listing([q.spoken_name for q in seqs], final='or')})")
                 else:
+                    # Ask. A single sequence is NOT permission to run it: "put it on
+                    # the rack" is a genuine question between one shape and all three,
+                    # and guessing the sequence spends 73 seconds on it.
+                    #
+                    # Sequences lead, because they are what a person asks for. The
+                    # individual variants come too, but only while there are few
+                    # enough to be worth hearing: `stack_cube` has four internal
+                    # moves nobody requests by name, where `place_on_rack` has three
+                    # shapes that are the natural request.
+                    choices = [q.spoken_name for q in registry.sequences_using(name)]
+                    if registry.worth_naming(name):
+                        choices += [said(o) for o in objs]
                     unmatched.append(
-                        f"{word} (which one? I know "
-                        f"{listing([said(o) for o in objs], final='or')})")
+                        f"{word} (which one? I know {listing(choices, final='or')})")
             elif skill := registry.find(name):
                 steps.append(skill)
             break

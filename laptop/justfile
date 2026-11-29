@@ -138,6 +138,10 @@ rehearse:
 # drifts away from skills.toml silently -- a stale `object` description does not error,
 # the agent just keeps offering figurines that are not there. This generates the text.
 
+# SO Claus's system prompt, or `just prompt first` for the opening line
+prompt *args:
+    @scripts/prompt.sh {{ args }}
+
 # does every tool endpoint answer? just check-tools [local]
 check-tools *args:
     scripts/check-tools.sh {{ args }}

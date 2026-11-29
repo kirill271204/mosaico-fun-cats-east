@@ -63,7 +63,7 @@ scene in `SCENES` at the top of the script in `index.html`.
 
 ## ElevenLabs dashboard: SO Claus
 
-System prompt. **Paste this whole block in place of the current one.** The top half is SO Claus's
+System prompt. **Paste this whole block in place of the current one** — or `just prompt | pbcopy`. The top half is SO Claus's
 personality. The bottom half is the tool rules of `docs/VOICE_AGENT.md` §4 unchanged: they win on
 any conflict, because they match the tools the agent really has (no `verify_stack` or
 `grasp_check`, cube towers only through `run_sequence`). If §4 changes, copy the new version into
@@ -120,7 +120,7 @@ If they ask how confident you are, or how your recent attempts went, call `self_
 If the person says stop, call `stop` immediately and say nothing else first.
 ```
 
-**First message** (its own field in the dashboard, above the system prompt):
+**First message** (its own field in the dashboard, above the system prompt) — `just prompt first | pbcopy`:
 
 ```text
 Ho-ho-ho! SO Claus here, Santa's Chief Packing Foreman — motors warm and ready. Shall I pack a gift, build you a cube tower, or load the shape rack?

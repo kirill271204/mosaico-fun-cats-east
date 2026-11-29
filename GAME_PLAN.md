@@ -379,6 +379,26 @@ A simple local web page next to the arm showing the live transcript, the active 
 camera frame with the model's verdict, and the Mosaico stats. Judges look at it while the arm
 moves, so this is where "beautiful" happens.
 
+### 8.6 Voice × Mosaico: what the elf can answer (decided Sunday)
+
+All of these are new `memory` endpoints. The elf calls them through the `memory(question)` tool, and
+the judges' screen shows the same answer full screen. Mosaico has no web viewer of its own (none in
+the SDK or docs, so ask the mentor): the judges' screen is our viewer.
+
+| # | The question (asked naturally by us) | What the elf answers | How | Status |
+|---|---|---|---|---|
+| 1 | "What did you learn from?" | The exact Mosaico source of the model in use: "70 sequences `<TEAM>_t1_bear_*`, 60 000 steps, 8/10 in tests" | One small manifest JSON per model (locator, sequences, steps, eval score), written when training starts | **Do before 13:30** |
+| 2 | "Do you know the other robots here?" | Teams, episodes and tasks of everyone in Mosaico, plus which other team's data we checked and why we kept or dropped it | `mosaico sequence ls` grouped by the `team` metadata | **Do before 13:30** |
+| 3 | "Show me your first lesson" | Plays the **full video** of an old demo (the first one, or a failed one) next to the live camera | Frames read from the `CompressedImage` topic of one sequence and turned into an MP4 **before** the show (not live) | If time is left |
+| 4 | "Which of your lessons were the worst?" | How we cleaned the data: "three bear demos took twice as long, we dropped them from v2" | Sequence durations from Mosaico | If time is left |
+| 5 | "Save this trial in your memory" | "Saved. Tonight I'll learn from you too" | Said live; the recording is pushed with `just push` **after** the show | If time is left |
+
+- **Full-screen stats for Task 1:** the judges' screen switches to a stats view while the arm moves
+  (demos, eval score and source of the active skill, from endpoints 1 and 2).
+- Not possible: filtering by joint values ("when was the arm fast?"). Mosaico stores LeRobot joint
+  columns as the generic `Unmodeled` type, so only names, metadata and time can be searched.
+- The creative side (show script, screen design) is worked on separately; the code is ours.
+
 ---
 
 ## 9. The show (presentation): draft, to refine on Sunday

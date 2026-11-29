@@ -394,6 +394,29 @@ Una semplice pagina web locale accanto al braccio: trascrizione in diretta, abil
 immagine della telecamera con il giudizio del modello, statistiche Mosaico. I giudici la guardano
 mentre il braccio si muove, quindi è lì che il progetto diventa "bello".
 
+### 8.6 Voce × Mosaico: cosa sa rispondere l'elfo (deciso domenica)
+
+Sono tutti nuovi endpoint del servizio `memory`. L'elfo li chiama con il tool `memory(question)` e lo
+schermo per i giudici mostra la stessa risposta a tutto schermo. Mosaico non ha un visualizzatore web
+suo (non c'è né nell'SDK né nei documenti: chiedete al mentore), quindi il visualizzatore è il nostro
+schermo per i giudici.
+
+| # | La domanda (fatta da noi, con naturalezza) | Cosa risponde l'elfo | Come | Stato |
+|---|---|---|---|---|
+| 1 | "Da dove hai imparato?" | La provenienza esatta del modello in uso: "70 sequenze `<TEAM>_t1_bear_*`, 60.000 passi, 8 su 10 nei test" | Un piccolo file JSON per modello (filtro, sequenze, passi, risultato), scritto quando parte l'addestramento | **Entro le 13:30** |
+| 2 | "Conosci gli altri robot qui?" | Squadre, episodi e task di tutti in Mosaico, più i dati di quale altra squadra abbiamo controllato e perché li abbiamo tenuti o scartati | `mosaico sequence ls` raggruppato per il metadato `team` | **Entro le 13:30** |
+| 3 | "Fammi vedere la tua prima lezione" | Fa partire il **video intero** di una vecchia dimostrazione (la prima, o una fallita) accanto alla telecamera dal vivo | Fotogrammi letti dal topic `CompressedImage` di una sequenza e trasformati in MP4 **prima** dello show (non dal vivo) | Se avanza tempo |
+| 4 | "Quali tue lezioni erano peggiori?" | Come abbiamo ripulito i dati: "tre dimostrazioni dell'orso duravano il doppio, le abbiamo tolte dalla v2" | Durata delle sequenze da Mosaico | Se avanza tempo |
+| 5 | "Salva questa prova nella tua memoria" | "Salvato. Stanotte imparerò anche da voi" | Detto dal vivo; la registrazione si carica con `just push` **dopo** lo show | Se avanza tempo |
+
+- **Statistiche a tutto schermo nel Task 1:** mentre il braccio si muove, lo schermo per i giudici
+  passa a una vista con le statistiche (dimostrazioni, risultato nei test e provenienza dell'abilità
+  attiva, dagli endpoint 1 e 2).
+- Non si può fare: filtrare per valori dei giunti ("quando il braccio andava veloce?"). Mosaico salva
+  le colonne dei giunti di LeRobot come tipo generico `Unmodeled`, quindi si cerca solo per nome,
+  metadati e tempo.
+- La parte creativa (copione, grafica dello schermo) si lavora a parte; il codice lo facciamo noi.
+
 ---
 
 ## 9. Lo spettacolo (presentazione): bozza, da rifinire domenica

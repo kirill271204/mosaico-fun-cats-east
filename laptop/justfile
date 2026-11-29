@@ -189,3 +189,19 @@ data-report:
 # copy the rollout journal to the cloud machine, so the evaluation record is backed up
 upload-journal:
     rsync -az --progress outputs/journal "{{ cloud }}:{{ cloud_dir }}/outputs/"
+
+# Mosaico holds what the policies were TRAINED on; this puts back what they DID.
+# Each publish is one sequence, <TEAM>_demo_<when>, holding every run in the journal
+# with the spoken instruction, the policy, the timings and the grade. Queryable
+# alongside the demonstrations: `mosaico sequence ls -m kind=demo_runs`.
+
+# publish the demo runs to Mosaico: just publish-runs [--dry-run] [--since 2026-11-29]
+publish-runs *args:
+    ssh {{ cloud }} 'mkdir -p "{{ cloud_dir }}/outputs/journal" "{{ cloud_dir }}/scripts"'
+    rsync -az outputs/journal/rollouts.jsonl "{{ cloud }}:{{ cloud_dir }}/outputs/journal/"
+    rsync -az ../cloud/scripts/publish_runs.py "{{ cloud }}:{{ cloud_dir }}/scripts/"
+    ssh {{ cloud }} 'bash -lc "cd {{ cloud_dir }} && uv run python scripts/publish_runs.py outputs/journal/rollouts.jsonl {{ args }}"'
+
+# what this robot has shared with Mosaico, and how big the shared store is
+store:
+    uv run python -m orchestrator.cli store

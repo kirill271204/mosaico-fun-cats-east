@@ -8,6 +8,7 @@
     uv run python -m orchestrator.cli mark success
     uv run python -m orchestrator.cli stats pick_and_box
     uv run python -m orchestrator.cli data
+    uv run python -m orchestrator.cli store
     uv run python -m orchestrator.cli home
     uv run python -m orchestrator.cli capture-home
     uv run python -m orchestrator.cli capture-grasp
@@ -24,7 +25,7 @@ import json
 import sys
 
 from . import bridge, grasp, homing, journal, vision
-from .config import Registry, Skill, load_registry
+from .config import Registry, Skill, load_registry, setting
 from .executor import SkillRunner
 from .planner import plan
 from .speech import said
@@ -212,13 +213,31 @@ def main(argv: list[str]) -> int:
         print(f"SPOKEN: {r.spoken}")
         return 0 if r.reached else 1
 
-    if cmd == "data":
-        datasets = sorted({s.dataset for s in registry.skills if s.dataset})
-        report = bridge.dataset_report(datasets)
-        for ds, row in report.items():
-            print(f"{ds:<20} ours={row['ours']}  all_teams={row['all_teams']}"
-                  + (f"  error={row['error']}" if row["error"] else ""))
-        print(f"SPOKEN: {bridge.spoken_report(report)}")
+    if cmd in ("data", "store"):
+        # The snapshot is fetched in the background for the voice path; a typed
+        # command can afford to wait for it, so block on the first fetch here.
+        ok, err = bridge.load()
+        if not ok:
+            print(f"cannot reach Mosaico: {err}")
+            return 1
+        team = setting("TEAM", "")
+        if cmd == "store":
+            r = bridge.store_report(team)
+            for t, n in (r.get("teams") or {}).items():
+                print(f"  {t:<22} {n:>5} episodes" + ("   <- us" if t.lower() == team.lower() else ""))
+            print(f"\n{r['live_sequences']} sequences in the store, "
+                  f"{r['datasets']} datasets, {r['hours']} hours")
+            print(f"SPOKEN: {r['spoken']}")
+            return 0
+        datasets = sorted({s.dataset for s in registry.skills if s.dataset and s.trained})
+        r = bridge.our_report(datasets, team)
+        for ds, row in (r.get("skills") or {}).items():
+            if row is None:
+                print(f"  {ds:<24} not in Mosaico under this name")
+            else:
+                print(f"  {ds:<24} {row['episodes']:>3} episodes  "
+                      f"{row['minutes']:>6.1f} min  {row['tasks'][:1]}")
+        print(f"\nSPOKEN: {r['spoken']}")
         return 0
 
     print(f"unknown command {cmd!r}")

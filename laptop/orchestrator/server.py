@@ -305,11 +305,20 @@ def t_self_assessment(body: dict) -> dict:
 
 
 def t_data_report(_: dict) -> dict:
-    """'How much training data do you have?' -- a live query to Mosaico via the
-    cloud machine, covering both our episodes and every team's."""
-    datasets = [s.dataset for s in REGISTRY.skills if s.dataset]
-    report = bridge.dataset_report(sorted(set(datasets)))
-    return {"report": report, "spoken": bridge.spoken_report(report)}
+    """'How much have you practised?' -- our own episodes in Mosaico, per skill.
+
+    Answered from the background snapshot, never from a fresh query: listing the
+    ~1700 sequences in the store takes about ten seconds, and a tool call that
+    blocks that long ends the conversation. See bridge.py.
+    """
+    datasets = sorted({s.dataset for s in REGISTRY.skills if s.dataset and s.trained})
+    return bridge.our_report(datasets, setting("TEAM", ""))
+
+
+def t_store_report(_: dict) -> dict:
+    """'What is Mosaico?' / 'Where does your data live?' -- context on the shared
+    store this hackathon runs on, including that this robot writes back to it."""
+    return bridge.store_report(setting("TEAM", ""))
 
 
 def t_verify_stack(body: dict) -> dict:
@@ -378,6 +387,7 @@ TOOLS = {
     "stop": t_stop,
     "self_assessment": t_self_assessment,
     "data_report": t_data_report,
+    "store_report": t_store_report,
 }
 
 
@@ -514,6 +524,9 @@ def main() -> None:
     print(f"[voice] listening on http://{host}:{port}  tools: {', '.join(sorted(TOOLS))}")
     if not setting("VOICE_TOKEN"):
         print("[voice] no VOICE_TOKEN set: anyone who can reach this port can move the arm")
+    # Start reading Mosaico now, in the background: the first data question would
+    # otherwise either block the conversation for ten seconds or come back empty.
+    bridge.prefetch()
     httpd.serve_forever()
 
 

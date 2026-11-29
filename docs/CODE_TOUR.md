@@ -274,7 +274,7 @@ wins, so a human grade always overrides a sensor grade.
 
 ---
 
-## 4. The thirteen tools
+## 4. The fourteen tools
 
 All at `/tool/<name>`, GET or POST, every one returning a `spoken` field.
 
@@ -292,7 +292,8 @@ All at `/tool/<name>`, GET or POST, every one returning a `spoken` field.
 | `grasp_check` | no (reads) | "are you holding anything?" — a measurement |
 | `verify_stack` | no (reads) | "did you build it right?" — reads the cube colours |
 | `self_assessment` | no | "how reliable are you?" — from the journal |
-| `data_report` | no | "how much training data do you have?" — ssh → Mosaico |
+| `data_report` | no | "how much have you practised?" — our episodes in Mosaico, per skill |
+| `store_report` | no | "what is Mosaico?" — the shared store, and that we write back to it |
 
 Plus two non-tool paths: `GET /health` (is it up, what tools exist) and
 `GET /state` (the raw runner state, no `spoken`).
@@ -332,7 +333,7 @@ lights. Turn each one on when you have measured it.
 | `grasp.py` | the gripper as a grasp sensor | trusted in one direction only; read the HONEST LIMIT docstring |
 | `vision.py` | read the cube tower off the front camera | the one task where a match *is* proof of success |
 | `journal.py` | append-only JSONL + success rates | `success_rate` is `None`, not 0, when nothing is graded |
-| `bridge.py` | ssh to the cloud machine, run `mosaico` | needs `just connect` to have been run there once |
+| `bridge.py` | read Mosaico, and publish demo runs back into it | nothing here blocks a voice turn: listing the store takes ~10 s, so it is fetched in a background thread and every question is answered from the snapshot |
 | `planner.py` | keyword sentence → skill chain | **not given to the agent** — the LLM handles phrasing far better. Objects match before sequences, so one named move stays one move |
 | `cli.py` | every function, typed, no voice | how you test anything without ElevenLabs |
 

@@ -72,6 +72,47 @@ enabled = false   # flip to true once `just grasp` confirms empty_pos on your ar
 empty_pos = 2.2   # gripper position when shut on nothing (76 demo episodes)
 margin = 4.0      # how far past empty_pos counts as holding something
 
+# ---------------------------------------------------------------- finished yet?
+# ACT has no notion of being done: given --duration it keeps emitting actions for all
+# of it. A skill whose task takes 14 s with a 21 s duration spends 7 s waving around
+# after the cube is placed, three times over in a tower, and the operator asking for
+# the next thing lands mid-run.
+#
+# Every one of these policies ends by returning the arm to the same posture, so that
+# posture is the "done" signal. What it took to make that safe, measured over the 349
+# demo episodes behind the eight trained skills (orchestrator/settle.py has the long
+# version):
+#
+#   * "is the arm at the rest pose" is TRUE AT THE START of every episode too, since
+#     the operator resets to rest before recording. So the check waits to see the arm
+#     leave the posture first.
+#   * even then it fired mid-task in 5/50 tree and 3/50 push episodes, at 63-79% of
+#     the run: the arm really does pause near rest and then move again.
+#   * requiring the gripper to be shut on nothing as well -- the object released --
+#     brought that to ZERO fires with anything left to grasp or release, in all 349.
+#
+# Only shoulder_lift and elbow_flex are checked. Their end value is the tightest of
+# the six joints (median absolute deviation 0.8 and 0.2 degrees across every dataset,
+# against 3.5 for shoulder_pan and 6.8 for wrist_roll), so the tolerance can stay
+# narrow. The numbers below are the median final pose, which agreed to within a
+# degree across all seven datasets measured.
+#
+# `gate` ignores everything before that fraction of the skill's own timeout_s, which
+# covers a policy whose first move is too small to count as leaving the posture.
+#
+# Turn it on once you have watched one run per skill and seen it stop at the right
+# moment. With `enabled = false` every skill runs its full duration, exactly as before.
+[settle]
+enabled = false
+tolerance_deg = 4.0
+hold_s = 1.0             # 30 samples: a pass through the posture does not count
+gate = 0.35              # of timeout_s
+require_released = true  # the gripper must be shut on nothing; uses [grasp] values
+
+[settle.pose]
+shoulder_lift = -102.3
+elbow_flex = 96.0
+
 # ---------------------------------------------------------------- cube tower vision
 # The cube task is the one task with a visually checkable goal state: the cubes are
 # different colours, so the result is machine-readable. That makes "the colours are in
@@ -145,9 +186,13 @@ task = "Pick up the bear and place it in the box"
 timeout_s = 18
 speaks = "Picking up the bear and putting it in the box."
 
+# The snowman is the one skill that does not finish at the shared posture: its elbow
+# ends at 90.9 rather than 96.0, five degrees outside the tolerance, so the check
+# would never fire. Measured over its own 50 episodes (median absolute deviation 1.4).
 [[skill]]
 name = "pick_and_box"
 object = "snowman"
+settle_pose = { elbow_flex = 90.9 }
 aliases = ["snow man", "frosty"]
 dataset = "pick_snowman_final"
 policy = "outputs/pulled/pick_snowman_final_act"
@@ -261,8 +306,14 @@ speaks = "Stacking the purple cube on the green one."
 # The move that finishes every tower: square the stack up once it is three high.
 # `ends_holding = true` for a skill that should finish WITH the object in the gripper;
 # the default (false) means the skill puts the object down somewhere.
+# `settle` off for the push: it never grasps anything, so the "object released"
+# guard is vacuous here and cannot catch a false fire -- and 3 of its 50 demos do
+# pause at the rest posture partway through, one of them 4.5 s before the end. It is
+# also the shortest skill (9 s against a 16 s duration), so there is little to save.
+# Turn it on if you would rather have the speed and can live with a short push.
 [[skill]]
 name = "push_stack"
+settle = false
 aliases = ["push the tower", "straighten the tower", "square it up", "nudge the tower"]
 spoken_as = "push the tower straight"
 dataset = "push_tower"

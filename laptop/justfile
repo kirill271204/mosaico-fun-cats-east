@@ -129,6 +129,11 @@ voice-server:
 rehearse:
     REHEARSAL=1 uv run python -m orchestrator.server
 
+# Turning [settle] on in skills.toml makes a skill stop as soon as the arm comes back
+# to its rest posture with the gripper empty, instead of running its full duration.
+# Watch one run per skill first: `just skill stack_cube purple_first` prints
+# "stopped early: the arm settled back, N.Ns before the duration ran out".
+
 # which sub-skills and sequences are registered, and which have a trained policy
 skills:
     uv run python -m orchestrator.cli skills

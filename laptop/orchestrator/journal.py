@@ -51,6 +51,13 @@ class Rollout:
     # which sensor settled it: "gripper", "camera", or "human" when someone said so
     graded_by: str | None = None
     gripper_pos: float | None = None
+    # Seconds from launching the rollout to its control loop starting: torch and
+    # lerobot imports, the policy, the motor bus and the cameras. Pure overhead, paid
+    # on every skill, and the number that says whether a warm worker is worth it.
+    startup_s: float | None = None
+    # True when the skill stopped because the arm settled back at its rest posture,
+    # i.e. it finished rather than ran out of duration. See orchestrator/settle.py.
+    settled: bool = False
 
 
 def append(rollout: Rollout) -> None:

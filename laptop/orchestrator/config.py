@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import os
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from .settle import SettleConfig
 from .speech import said as _said
 
 LAPTOP_DIR = Path(__file__).resolve().parent.parent
@@ -109,6 +110,11 @@ class Skill:
     # Other things a person might call this object out loud. The registry key stays
     # short ("bear") because it names a policy; speech does not have to match it.
     aliases: tuple[str, ...] = ()
+    # Per-skill overrides for the finished-yet check (see settle.py). `settles` of
+    # None follows [settle].enabled; a joint named in `settle_pose` replaces that
+    # joint's target, for a skill that parks somewhere of its own.
+    settles: bool | None = None
+    settle_pose: dict[str, float] = field(default_factory=dict)
     # How to say this skill out loud, when "<name> the <object>" does not read.
     # "stack_cube" + "purple" would be spoken as "stack cube the purple"; this says
     # "stack the purple cube on the green one" instead.
@@ -190,6 +196,7 @@ class Registry:
     home: HomeConfig = field(default_factory=HomeConfig)
     grasp: GraspConfig = field(default_factory=GraspConfig)
     stack: StackConfig = field(default_factory=StackConfig)
+    settle: SettleConfig = field(default_factory=SettleConfig)
     sequences: list[Sequence] = field(default_factory=list)
 
     def homes_before(self, skill: Skill) -> bool:
@@ -197,6 +204,22 @@ class Registry:
         if not self.home.pose:
             return False
         return self.home.enabled if skill.home_first is None else skill.home_first
+
+    def settle_for(self, skill: Skill) -> SettleConfig | None:
+        """The finished-yet check for this skill, or None to run the full duration.
+
+        The gripper threshold is derived from [grasp] rather than restated, so the
+        two cannot drift apart: "released" has to mean the same thing to the check
+        that stops a skill early and to the sensor that grades it afterwards.
+        """
+        cfg = self.settle
+        on = cfg.enabled if skill.settles is None else skill.settles
+        if not on or not cfg.pose:
+            return None
+        empty = None
+        if cfg.require_released and self.grasp.empty_pos is not None:
+            empty = self.grasp.empty_pos + self.grasp.margin
+        return replace(cfg, pose={**cfg.pose, **skill.settle_pose}, empty_below=empty)
 
     def find(self, name: str, obj: str | None = None) -> Skill | None:
         """Resolve a (skill, object) pair, tolerating how people actually speak.
@@ -295,6 +318,9 @@ def load_registry(path: Path | None = None) -> Registry:
                 speaks=str(entry.get("speaks", "")),
                 home_first=entry.get("home_first"),
                 ends_holding=bool(entry.get("ends_holding", False)),
+                settles=entry.get("settle"),
+                settle_pose={str(j): float(v)
+                             for j, v in (entry.get("settle_pose") or {}).items()},
                 aliases=tuple(_norm(a) for a in (entry.get("aliases") or []) if _norm(a)),
                 spoken_as=str(entry.get("spoken_as", "")).strip(),
             )
@@ -336,6 +362,17 @@ def load_registry(path: Path | None = None) -> Registry:
         align_tolerance_px=int(stack_raw.get("align_tolerance_px", 60)),
         colours=colours or dict(DEFAULT_CUBE_COLOURS),
     )
+    settle_raw = raw.get("settle", {})
+    settle_pose = {str(j): float(v) for j, v in (settle_raw.get("pose") or {}).items()}
+    settle = SettleConfig(
+        enabled=bool(settle_raw.get("enabled", False)) and bool(settle_pose),
+        pose=settle_pose,
+        tolerance_deg=float(settle_raw.get("tolerance_deg", 4.0)),
+        hold_s=float(settle_raw.get("hold_s", 1.0)),
+        gate=float(settle_raw.get("gate", 0.35)),
+        require_released=bool(settle_raw.get("require_released", True)),
+    )
+
     # Sequences are parsed last because every step has to name a skill that exists.
     # A bad key here is a demo that stops halfway with the tower half-built, so it is
     # worth refusing to load at all: `just skills` then says exactly which key is wrong.
@@ -365,7 +402,8 @@ def load_registry(path: Path | None = None) -> Registry:
             )
         )
 
-    return Registry(skills=skills, home=home, grasp=grasp, stack=stack, sequences=sequences)
+    return Registry(skills=skills, home=home, grasp=grasp, stack=stack, settle=settle,
+                    sequences=sequences)
 
 
 # ---------------------------------------------------------------------- settings

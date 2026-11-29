@@ -11,11 +11,22 @@ instead of being killed mid-motion; the wall-clock stop in _stop() is only the
 backstop now. Its output is relayed line by line rather than captured, because a
 silent 30 seconds looks exactly like a wedged process.
 
-TODO at the event:
-  * Time one call (`just skill pick_and_box bear`). Startup -- torch, the policy,
-    two cameras -- is pure overhead paid on every skill. If it is over ~8 s the demo
-    will drag between skills: move to a warm process that loads every policy and
-    opens the cameras once, and keep this subprocess path as the fallback.
+A skill can also end BEFORE its duration, when the arm settles back at its rest
+posture with the gripper empty -- see settle.py for what that means and runner.py for
+the watchdog. The decision has to be made inside the rollout process: lerobot-rollout
+owns the serial port for its whole life, so nothing out here can see the arm.
+
+Each run is relayed with two timestamps taken from the rollout's own log: when the
+control loop starts, and when it settles. Those land in the journal as `startup_s`
+and `settled`, which is what makes the startup cost a number rather than a feeling.
+
+Measured on this laptop, the startup a warm process could remove:
+    uv run + python + torch + lerobot imports   2.8 s   (only a persistent process)
+    policy weights -> mps                       1.0 s
+    motor bus + two cameras                     see startup_s in the journal
+`lerobot-rollout --interactive` keeps one policy and the hardware warm between
+/start commands, which helps a repeated skill but not a tower: its three steps are
+three different policies, and one process holds one.
 """
 from __future__ import annotations
 
@@ -30,6 +41,7 @@ from dataclasses import dataclass
 
 from . import grasp, homing, journal
 from .config import LAPTOP_DIR, Registry, Skill, load_registry, rehearsal, setting
+from .settle import SETTLED, SettleConfig
 
 
 @dataclass
@@ -85,8 +97,19 @@ def rename_map(skill: Skill) -> str:
     return json.dumps(mapping) if mapping else ""
 
 
-def _relay(proc: subprocess.Popen, sink: deque[str]) -> None:
-    """Print the child's output as it arrives, keeping the tail for the journal."""
+# lerobot logs this the moment setup is done and the control loop is about to run,
+# in both the plain and the interactive wording. Everything before it is overhead.
+_LOOP_STARTS = "Rollout setup complete"
+
+
+def _relay(proc: subprocess.Popen, sink: deque[str], marks: dict[str, float]) -> None:
+    """Print the child's output as it arrives, keeping the tail for the journal.
+
+    Also timestamps the line where the control loop starts. Until that line the arm
+    has not moved: the difference between it and launch is the startup cost, and
+    knowing it is the difference between "the demo drags" as a feeling and as a
+    number you can act on.
+    """
     if proc.stdout is None:
         return
     for line in proc.stdout:
@@ -94,17 +117,26 @@ def _relay(proc: subprocess.Popen, sink: deque[str]) -> None:
         if line:
             print(f"[rollout] {line}", flush=True)
             sink.append(line)
+            if _LOOP_STARTS in line and "moving" not in marks:
+                marks["moving"] = time.monotonic()
+            elif SETTLED in line and "settled" not in marks:
+                marks["settled"] = time.monotonic()
 
 
-def build_command(skill: Skill, cameras: str) -> list[str]:
+def build_command(skill: Skill, cameras: str, duration: float,
+                  settle: SettleConfig | None = None) -> list[str]:
     if rehearsal():
         # Spend roughly as long as the real skill would, so the conversation's
         # pacing in rehearsal matches the pacing on the day.
-        return ["python3", "-c", f"import time; time.sleep({min(skill.timeout_s, 8.0)})"]
-    # ROLLOUT_CMD lets you point this at a stub script to test the voice stack with
-    # no arm attached, and at a different runner if lerobot-rollout is replaced.
+        return ["python3", "-c", f"import time; time.sleep({min(duration, 8.0)})"]
+    # orchestrator.runner takes the same command line as lerobot-rollout and adds the
+    # watchdog that stops the policy once the skill is finished; with no settle pose
+    # configured it behaves identically. ROLLOUT_CMD overrides it -- set it to
+    # "uv run lerobot-rollout" to take this wrapper out of the path entirely, or to a
+    # stub script to test the voice stack with no arm attached.
+    default = "uv run python -m orchestrator.runner" if settle else "uv run lerobot-rollout"
     cmd = [
-        *setting("ROLLOUT_CMD", "uv run lerobot-rollout").split(),
+        *setting("ROLLOUT_CMD", default).split(),
         "--strategy.type=base",
         "--robot.type=so101_follower",
         f"--robot.port={setting('FOLLOWER_PORT', '/dev/ttyACM0')}",
@@ -118,7 +150,7 @@ def build_command(skill: Skill, cameras: str) -> list[str]:
         # leaves the arm wherever it happened to be mid-motion. Given a duration it
         # stops itself and runs its own teardown: motors parked, bus and cameras
         # released. The wall-clock kill in _stop() stays as the backstop.
-        f"--duration={skill.timeout_s}",
+        f"--duration={duration}",
     ]
     if mapping := rename_map(skill):
         cmd.append(f"--rename_map={mapping}")
@@ -205,14 +237,23 @@ class SkillRunner:
             budget = duration + float(setting("ROLLOUT_STARTUP_S", "45"))
             self._abort.clear()
             self._current = skill
-            cmd = build_command(skill, cameras)
+            # The check lives inside the rollout process, because nothing outside it
+            # can see the arm: lerobot-rollout holds the serial port for its whole
+            # life. The settings travel as environment variables, since the rollout's
+            # own argument parser owns the command line.
+            settle = self.registry.settle_for(skill) if not rehearsal() else None
+            cmd = build_command(skill, cameras, duration, settle)
+            env = {**os.environ, "HF_HUB_OFFLINE": "1"}
+            if settle is not None:
+                env.update(settle.env(gate_s=round(settle.gate * duration, 1)))
             print(f"[executor] {skill.key}: {' '.join(cmd)}", flush=True)
 
             start = time.monotonic()
+            marks: dict[str, float] = {}
             stopped_by, rc, detail = "finished", None, ""
             try:
                 self._proc = subprocess.Popen(
-                    cmd, cwd=LAPTOP_DIR, env={**os.environ, "HF_HUB_OFFLINE": "1"},
+                    cmd, cwd=LAPTOP_DIR, env=env,
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                     start_new_session=True,  # own process group, so we kill the whole uv tree
                 )
@@ -221,7 +262,7 @@ class SkillRunner:
                 # and any traceback -- capturing all of that made a perfectly healthy
                 # 30 s run indistinguishable from a wedged one.
                 tail: deque[str] = deque(maxlen=80)
-                reader = threading.Thread(target=_relay, args=(self._proc, tail),
+                reader = threading.Thread(target=_relay, args=(self._proc, tail, marks),
                                           daemon=True)
                 reader.start()
                 try:
@@ -237,13 +278,24 @@ class SkillRunner:
             except FileNotFoundError as exc:
                 stopped_by, detail = "error", str(exc)
             finally:
-                duration = round(time.monotonic() - start, 1)
+                elapsed = round(time.monotonic() - start, 1)
                 self._proc, self._current = None, None
 
             if self._abort.is_set():
                 stopped_by = "aborted"
 
-            rec.duration_s = duration
+            rec.duration_s = elapsed
+            if "moving" in marks:
+                rec.startup_s = round(marks["moving"] - start, 1)
+                moved = rec.duration_s - rec.startup_s
+                print(f"[executor] startup {rec.startup_s}s, then {moved:.1f}s moving",
+                      flush=True)
+            if "settled" in marks:
+                rec.settled = True
+                moving_for = marks["settled"] - marks.get("moving", start)
+                saved = duration - moving_for
+                print(f"[executor] stopped early: the arm settled back, "
+                      f"{max(0.0, saved):.1f}s before the duration ran out", flush=True)
             rec.outcome = {"finished": "unknown", "timeout": "unknown",
                            "aborted": "aborted", "error": "error"}[stopped_by]
             rec.notes = detail.splitlines()[-1][:200] if stopped_by == "error" and detail else ""
@@ -270,7 +322,7 @@ class SkillRunner:
                     spoken += " " + auto_spoken
 
             journal.append(rec)
-            self.last_result = Result(rec.run_id, skill.name, skill.object, duration,
+            self.last_result = Result(rec.run_id, skill.name, skill.object, elapsed,
                                       stopped_by, rc, spoken, detail,
                                       rec.graded_by, rec.gripper_pos)
             return self.last_result

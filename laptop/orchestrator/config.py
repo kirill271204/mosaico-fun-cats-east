@@ -110,6 +110,10 @@ class Skill:
     # Other things a person might call this object out loud. The registry key stays
     # short ("bear") because it names a policy; speech does not have to match it.
     aliases: tuple[str, ...] = ()
+    # True for a variant that only exists as a step of a sequence, so it is never
+    # offered as a choice. The four stacking moves are steps of a tower; the shapes
+    # on the rack are four separate things a person asks for by name.
+    steps_only: bool = False
     # Per-skill overrides for the finished-yet check (see settle.py). `settles` of
     # None follows [settle].enabled; a joint named in `settle_pose` replaces that
     # joint's target, for a skill that parks somewhere of its own.
@@ -290,21 +294,20 @@ class Registry:
         """The sequence's skills, in order. Every key resolved at load time."""
         return [s for key in seq.steps if (s := self.by_key(key))]
 
-    # Past three, a spoken list of variants stops being something anyone follows --
-    # and the skills with more than three have them because they are internal moves
-    # (stack_cube's four), not because anyone asks for them by name.
-    SPEAKABLE_VARIANTS = 3
-
     def worth_naming(self, name: str) -> bool:
         """Should this skill's variants be offered out loud, or just its sequences?
 
-        The difference between `place_on_rack`, whose three shapes ARE the request,
-        and `stack_cube`, whose four moves are steps of a tower that nobody asks for
-        individually. Used by everything that has to say "which one?".
+        The difference between `place_on_rack`, whose shapes ARE the request, and
+        `stack_cube`, whose moves are steps of a tower nobody asks for individually.
+        Used by everything that has to say "which one?".
+
+        This was a count once -- three or fewer got named -- which is a proxy for the
+        wrong thing. It broke the day a fourth shape was trained: four shapes are
+        still four things a judge asks for by name. So the registry says which
+        variants are steps rather than choices, and `steps_only` carries it.
         """
-        trained = [o for o in self.objects_for(name)
-                   if (s := self.find(name, o)) and s.trained]
-        return 0 < len(trained) <= self.SPEAKABLE_VARIANTS
+        variants = [s for s in self.skills if s.name == name and s.object and s.trained]
+        return bool(variants) and not any(s.steps_only for s in variants)
 
     def sequences_using(self, name: str) -> list[Sequence]:
         """Sequences that chain the given skill name -- "which tower?" for `stack_cube`."""
@@ -334,6 +337,7 @@ def load_registry(path: Path | None = None) -> Registry:
                 speaks=str(entry.get("speaks", "")),
                 home_first=entry.get("home_first"),
                 ends_holding=bool(entry.get("ends_holding", False)),
+                steps_only=bool(entry.get("steps_only", False)),
                 settles=entry.get("settle"),
                 settle_pose={str(j): float(v)
                              for j, v in (entry.get("settle_pose") or {}).items()},

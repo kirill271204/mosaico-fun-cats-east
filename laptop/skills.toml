@@ -374,9 +374,7 @@ speaks = "Pushing the stack."
 # One policy per shape, same as the figurines and for the same reason: ACT cannot read
 # `task`, so which shape to place is a choice of POLICY.
 #
-# Four of the five are trained. The pentagon is still being recorded or trained --
-# its entry is written out below, commented, so adding it is uncommenting one block
-# and running `just pull-policy shape_pentagon_act`.
+# All five shapes are trained.
 #
 # Demo lengths, seconds at 30 fps, timeout_s = p90 + 2.5 rounded up as everywhere else:
 #
@@ -385,15 +383,18 @@ speaks = "Pushing the stack."
 #   rectangle       58      14.4    17.7   24.0     21
 #   square          60      14.6    18.1   26.1     21
 #   triangle        59      14.0    19.7   23.7     23
+#   pentagon        60      14.8    19.3   22.3     22
 #
 # The circle is the slow one by a wide margin -- 20 s median against 14 for the other
 # two -- so it gets ten seconds more. Do not give them all the same timeout: a
 # generous one is undirected motion the next step has to wait out.
 #
-# All four finish at the shared [settle.pose] (shoulder_lift -101.9 to -102.7,
+# All five finish at the shared [settle.pose] (shoulder_lift -101.9 to -102.7,
 # elbow_flex 96.0 to 96.2, median absolute deviation at most 0.9), so none needs a
-# `settle_pose` override. Replaying the settle check over their 237 episodes fires 64
-# times with ZERO fires that had anything left to grasp or release.
+# `settle_pose` override. Replaying the settle check over their 297 episodes fires 70
+# times with ZERO fires that had anything left to grasp or release -- which matters
+# less now that nothing stops a step automatically, but is worth knowing if
+# [run] manual_stop is ever turned off.
 #
 # `spoken_as` because the default would have the robot say "place on rack the circle".
 # The skill NAME must stay `place_on_rack`: the judges' screen maps skills to scenes
@@ -444,18 +445,16 @@ task = "Put the triangle on the rack"
 timeout_s = 23
 speaks = "Putting the triangle on the rack."
 
-# Still training. Uncomment when `just pull-policy shape_pentagon_act` has run, and
-# set timeout_s from that dataset's own p90 rather than copying one of the above.
-# [[skill]]
-# name = "place_on_rack"
-# object = "pentagon"
-# aliases = ["pentagonal", "pentagon shape", "the five sided one"]
-# spoken_as = "put the pentagon on the rack"
-# dataset = "shape_pentagon"
-# policy = "outputs/pulled/shape_pentagon_act"
-# task = "Put the pentagon on the rack"
-# timeout_s = 21
-# speaks = "Putting the pentagon on the rack."
+[[skill]]
+name = "place_on_rack"
+object = "pentagon"
+aliases = ["pentagonal", "pentagon shape", "the five sided one", "five sided"]
+spoken_as = "put the pentagon on the rack"
+dataset = "shape_pentagon"
+policy = "outputs/pulled/shape_pentagon_act"
+task = "Put the pentagon on the rack"
+timeout_s = 22
+speaks = "Putting the pentagon on the rack."
 
 # ---------------------------------------------------------------- sequences
 # A chain of skills under one name, because a person asks for the tower and not for
@@ -499,15 +498,15 @@ speaks = "Building the tower from the right: green down first, then purple on to
 # landed, and would have said it wrongly for a day; with the pentagon still to come,
 # "all the shapes" stays true however many there are.
 #
-# At 96 seconds this is far and away the longest thing here, and the pentagon will
-# take it past two minutes. Say what it is doing and end steps by hand (`next`, or
-# Enter) rather than waiting each timeout out -- or drop a shape from `steps` if that
-# is too long to hold a judge's attention.
+# Five placements, so about two minutes of motion by the demos' own pace, and nothing
+# will end a step on its own: say what it is doing and end each one by hand (`next`,
+# Enter, or the screen). Drop a shape from `steps` if the whole rack is too long to
+# hold a judge's attention -- the shapes all stay individually requestable.
 [[sequence]]
 name = "rack_all_shapes"
 aliases = ["all the shapes", "every shape", "fill the rack", "the whole rack",
            "all the shapes on the rack", "do the rack", "shapes on the rack"]
 spoken_as = "put all the shapes on the rack"
-steps = ["place_on_rack:circle", "place_on_rack:triangle",
+steps = ["place_on_rack:circle", "place_on_rack:triangle", "place_on_rack:pentagon",
          "place_on_rack:rectangle", "place_on_rack:square"]
-speaks = "Putting all the shapes on the rack, slowest first: the circle, the triangle, the rectangle, then the square."
+speaks = "Putting all the shapes on the rack, slowest first: the circle, the triangle, the pentagon, the rectangle, then the square."

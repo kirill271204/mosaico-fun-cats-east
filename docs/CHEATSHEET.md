@@ -82,7 +82,7 @@ just skill place_on_rack circle        # aliases work: "the round one"
 just skill stack_cube purple_first
 just sequence tower_from_left          # 3 policies
 just sequence tower_from_right         # 3 policies
-just sequence rack_all_shapes          # 4 shapes
+just sequence rack_all_shapes          # 5 shapes
 just order "pack the bear and the tree"
 just home                              # scripted move to the rest pose
 ```
@@ -119,11 +119,12 @@ left running with nobody watching. It stops through the same clean path your own
 | "put the christmas tree in the box" | the tree — also *xmas tree*, *fir tree*, *pine tree* |
 | "put the circle on the rack" | the circle — also *round*, *the round one*, *disc* |
 | "put the triangle on the rack" | the triangle — also *triangular*, *the pointy one* |
+| "put the pentagon on the rack" | the pentagon — also *pentagonal*, *the five sided one* |
 | "put the rectangle on the rack" | the rectangle — also *oblong*, *the long one* |
 | "put the square on the rack" | the square |
 | "build the tower from the left" | 3 policies — also *purple at the bottom* |
 | "build the tower from the right" | 3 policies — also *green at the bottom* |
-| "put all the shapes on the rack" | 4 shapes — also *fill the rack*, *every shape* |
+| "put all the shapes on the rack" | all 5 shapes, ~2 min — also *fill the rack*, *every shape* |
 | "push the tower" | the squaring-up move on its own |
 
 Single stacking moves, if a judge asks for one: *"stack the purple cube on the green one"*,

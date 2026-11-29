@@ -88,14 +88,24 @@ margin = 4.0      # how far past empty_pos counts as holding something
 # mid-retry cuts off the recovery and turns a slow success into a failure. A person
 # watching knows the difference; a timer does not.
 #
-# `--duration` is still passed, because lerobot-rollout runs FOREVER without one, so
-# it becomes a backstop at backstop_factor x the skill's measured p90. Reaching it
-# means nobody stopped the step.
+# So there is NO task timeout: --duration=0 is lerobot's own way of saying 24/7, and
+# the policy runs until a person ends it. A backstop proportional to each skill's p90
+# was the first attempt and was wrong -- it fired silently AS A SUCCESS partway through
+# a slow run, which is the worst way for a limit to behave.
 #
-# Set manual_stop = false to go back to the measured timeouts ending each step.
+# ceiling_s is a safety net, not a task limit: an arm left running with nobody watching
+# can knock things over and cook its motors. After this much wall clock, counting the
+# load, the step is stopped through the same clean path a person's stop uses. Ten
+# minutes is far past any real attempt. 0 removes even that.
+#
+# The timeout_s on each skill stays as its MEASURED p90 + 2.5 s. Nothing stops a step
+# at it any more; it is what `just skills` prints and what tells the agent roughly how
+# long a sequence will take, so it is still worth keeping honest.
+#
+# Set manual_stop = false to go back to each step ending at its own timeout_s.
 [run]
 manual_stop = true
-backstop_factor = 2.5
+ceiling_s = 600
 
 # ---------------------------------------------------------------- finished yet?
 # ACT has no notion of being done: given --duration it keeps emitting actions for all

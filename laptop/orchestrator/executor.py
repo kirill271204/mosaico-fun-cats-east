@@ -126,9 +126,9 @@ def _relay(proc: subprocess.Popen, sink: deque[str], marks: dict[str, float]) ->
 def build_command(skill: Skill, cameras: str, duration: float,
                   settle: SettleConfig | None = None) -> list[str]:
     if rehearsal():
-        # Spend roughly as long as the real skill would, so the conversation's
-        # pacing in rehearsal matches the pacing on the day.
-        return ["python3", "-c", f"import time; time.sleep({min(duration, 8.0)})"]
+        # Paced off the skill's MEASURED time, not `duration` -- which is 0 under
+        # manual_stop, and a rehearsal of instant no-ops teaches nobody anything.
+        return ["python3", "-c", f"import time; time.sleep({min(skill.timeout_s, 8.0)})"]
     # orchestrator.runner takes the same command line as lerobot-rollout and adds the
     # watchdog that stops the policy once the skill is finished; with no settle pose
     # configured it behaves identically. ROLLOUT_CMD overrides it -- set it to
@@ -315,7 +315,8 @@ class SkillRunner:
             # With [run] manual_stop on, `duration` is a backstop rather than the way
             # a step ends: a person says when. See RunConfig in config.py.
             duration = self.registry.run.duration_for(timeout_s or skill.timeout_s)
-            budget = duration + float(setting("ROLLOUT_STARTUP_S", "45"))
+            budget = self.registry.run.budget_for(
+                duration, float(setting("ROLLOUT_STARTUP_S", "45")))
             self._abort.clear()
             self._advance.clear()
             self._current = skill
@@ -325,9 +326,10 @@ class SkillRunner:
             # own argument parser owns the command line.
             settle = self.registry.settle_for(skill) if not rehearsal() else None
             warm = warmclient.enabled() and not rehearsal()
-            how = ("until you say it is done, backstop "
-                   if self.registry.run.manual_stop else "for ")
-            print(f"[executor] {skill.key}: {skill.task!r} {how}{duration:.0f}s"
+            how = (f"until you say it is done"
+                   + (f" (safety ceiling {budget / 60:.0f} min)" if budget else "")
+                   if self.registry.run.manual_stop else f"for {duration:.0f}s")
+            print(f"[executor] {skill.key}: {skill.task!r} {how}"
                   + (" (warm session)" if warm else ""), flush=True)
 
             start = time.monotonic()
@@ -424,8 +426,8 @@ class SkillRunner:
         spoken = {
             "finished": f"Done, I finished {skill.doing}.",
             "confirmed": f"Right, {skill.doing} is done.",
-            "timeout": ("I ran for as long as I allow myself and nobody stopped me, "
-                        "so I have stopped on my own."
+            "timeout": ("I have been going a long time with nobody stopping me, so I "
+                        "have stopped myself to be safe."
                         if self.registry.run.manual_stop
                         else "That is as far as I got in the time I allow myself."),
             "aborted": "Stopped.",

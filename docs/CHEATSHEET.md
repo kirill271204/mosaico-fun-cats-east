@@ -98,9 +98,13 @@ That is deliberate. ACT retries inside its own action chunks, so a policy that f
 grasp will often have another go — and anything that fires on a timer risks cutting off a
 recovery that was about to work. A person watching knows the difference.
 
-`--duration` is still passed, because `lerobot-rollout` runs forever without one, but it
-is a **backstop** at 2.5x the measured p90, not the normal way a step ends. If a step hits
-it, nobody stopped it.
+**There is no task timeout.** `--duration=0` is lerobot's own way of saying 24/7, so a
+policy runs until you end it — however long that takes, and however many times it retries
+a grasp on the way.
+
+The only limit left is a **safety ceiling of 10 minutes** of wall clock per step, for an arm
+left running with nobody watching. It stops through the same clean path your own stop uses.
+`[run] ceiling_s = 0` removes even that.
 
 ---
 
@@ -157,7 +161,8 @@ step finished and the rest should carry on.
 
 **Say "done" the moment a step looks finished** — by voice, with Enter, or from the screen.
 Nothing else ends a step, so until you do, the arm keeps going. The times `just skills`
-prints are the backstops, not how long a step should take.
+prints are the measured p90 of each policy's demos: a rough guide to how long to expect,
+not a limit that will fire.
 
 **Grade every run.** Nothing else grades this robot: there is no automatic judge of whether a
 task worked, so an ungraded run stays `unknown` for ever and `self_assessment` will correctly
@@ -172,7 +177,8 @@ the current setup** — otherwise two things are being debugged at once.
 
 | in | what it does |
 |---|---|
-| `skills.toml` → `[run] manual_stop = false` | go back to each step ending at its measured timeout instead of when a person says so |
+| `skills.toml` → `[run] manual_stop = false` | go back to each step ending at its own measured `timeout_s` instead of when a person says so |
+| `skills.toml` → `[run] ceiling_s = 0` | remove the 10-minute safety ceiling as well, so nothing but a person ever ends a step |
 | `skills.toml` → `[settle] enabled = true` | a step stops itself when it settles back at rest. **Ignored while `manual_stop` is on**, and it logs that it is being ignored — the two are competing answers and the settle check is the one that can fire mid-retry |
 | `.env` → `MOSAICO_AUTOPUBLISH=1` | every finished run is published to Mosaico by itself, as `<TEAM>_demorun_<id>` |
 | `.env` → `ROLLOUT_WARM=1` | one rollout process stays connected to the arm and only swaps the policy: ~10 s of startup per skill down to ~1 s |

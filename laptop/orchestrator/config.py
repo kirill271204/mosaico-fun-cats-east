@@ -104,17 +104,29 @@ class RunConfig:
     pose check that fires mid-retry cuts off the recovery and turns a slow success
     into a failure.
 
-    `--duration` is still passed, because `lerobot-rollout` runs FOREVER without one
-    (`duration: float = 0.0` means 24/7 mode) and a forgotten step would hold the arm
-    until someone noticed. So it becomes a backstop at `backstop_factor` times the
-    skill's measured p90 rather than the normal way a step finishes. Reaching it means
-    nobody stopped the step, which is worth saying differently from a clean finish.
+    So no task timeout at all: `--duration=0` is lerobot's own way of saying 24/7, and
+    the policy runs until a person ends it. A backstop proportional to the measured p90
+    was the first attempt and was wrong -- it fired silently AS A SUCCESS partway
+    through a slow run, which is the worst way for a limit to behave.
+
+    `ceiling_s` is a safety net and not a task limit: an arm left running a policy with
+    nobody watching can knock things over and cook its motors, so after this much wall
+    clock -- counting the load, so it is the whole step -- the executor stops it through
+    the same clean SIGINT a person's stop uses. Ten minutes is far past any real
+    attempt. Set it to 0 to remove even that.
     """
     manual_stop: bool = True
-    backstop_factor: float = 2.5
+    ceiling_s: float = 600.0
 
     def duration_for(self, timeout_s: float) -> float:
-        return round(timeout_s * self.backstop_factor, 1) if self.manual_stop else timeout_s
+        """What to pass as --duration. 0 is lerobot's "run until told to stop"."""
+        return 0.0 if self.manual_stop else timeout_s
+
+    def budget_for(self, duration: float, startup_s: float) -> float | None:
+        """The executor's wall clock, or None for no ceiling at all."""
+        if not self.manual_stop:
+            return duration + startup_s
+        return self.ceiling_s if self.ceiling_s > 0 else None
 
 
 @dataclass(frozen=True)
@@ -418,7 +430,7 @@ def load_registry(path: Path | None = None) -> Registry:
     run_raw = raw.get("run", {})
     run = RunConfig(
         manual_stop=bool(run_raw.get("manual_stop", True)),
-        backstop_factor=float(run_raw.get("backstop_factor", 2.5)),
+        ceiling_s=float(run_raw.get("ceiling_s", 600.0)),
     )
 
     settle_raw = raw.get("settle", {})

@@ -95,6 +95,8 @@ For the cube tower, call `run_sequence`, never `run_skill`. There are two towers
 
 `run_skill` returns as soon as the arm starts moving, not when it finishes. Say the `spoken` sentence it gives you, then call `status` until `busy` is false.
 
+You cannot tell when a step has finished — the arm keeps moving for a fixed time whether the job is done or not. So when the person says a step is done, in any words ("yes", "that's it", "done", "next one"), call `next` immediately. That ends the step and starts the one after it. Do not use `stop` for this: `stop` means the whole plan is off. If they also say how it went, pass their words to `next` as `outcome` and it gets graded too.
+
 Always say the `spoken` field of a tool result in your own voice rather than inventing a description of what happened.
 
 Whenever anyone says how a run went — "good", "nope", "it dropped it", "that one went in crooked" — call `mark` and pass their words through exactly as they said them. Do not decide yourself whether that counts as a success or a failure, and do not translate it into "success" or "failure" first: the tool reads the phrase. If they name which run they mean rather than the last one, pass `skill` and `object` too.

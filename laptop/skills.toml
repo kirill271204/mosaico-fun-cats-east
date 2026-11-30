@@ -1,0 +1,512 @@
+# Sub-skill registry. One entry per trained policy.
+#
+# Keep skills SHORT and single-purpose: one grasp, one place, one push. Short skills
+# train faster, succeed more often, and can be retried individually. ACT cannot read
+# the task string, so "which figurine" must be a different policy (or a different
+# object entry pointing at the same multi-object policy) -- never a different prompt.
+#
+# `policy` is a run folder as `just pull` leaves it; the executor appends
+# /checkpoints/last/pretrained_model itself.
+# `dataset` is the demo dataset name: data/<dataset> on the laptop,
+# outputs/<dataset> on the cloud machine, <TEAM>_<dataset>_episode_* in Mosaico.
+
+# ---------------------------------------------------------------- home pose
+# The fixed pose every skill starts from. A scripted move here means skill N+1 does
+# not depend on how tidily skill N finished, which is the main reason chained skills
+# fail. Capture it from the real arm:
+#
+#   1. just teleop          -- move the follower to the pose you want, then Ctrl-C
+#   2. just capture-home    -- prints the [home.pose] block below; paste it in
+#
+# Leave `gripper` out of the pose to home the arm without disturbing whatever it is
+# holding: homing with a grasped object otherwise drags it across the scene.
+#
+# Per skill, `home_first = true|false` overrides `enabled` below.
+[home]
+enabled = false          # flip to true once a real pose is captured
+tolerance_deg = 2.0      # the five body joints, in degrees
+gripper_tolerance = 4.0  # the gripper, normalised 0-100
+timeout_s = 10.0
+fps = 30.0
+
+# Measured, not guessed: pooled from the last frame of all 76 demo episodes across
+# the three figurine datasets. All three policies converge on the SAME rest pose
+# after dropping the object -- shoulder_lift lands at -102.2 with a standard
+# deviation of 0.5 degrees over 76 episodes -- so this is where the arm already is
+# when a skill ends, and homing to it is a short move rather than a journey.
+#
+# Verify on the real arm before flipping `enabled` above to true:
+#     just home        # should barely move, and report reached=True
+#
+# `just capture-home` still works if you would rather pose it by hand; these numbers
+# are the policies' own idea of where they finish.
+[home.pose]
+shoulder_pan = -7.5
+shoulder_lift = -102.2
+elbow_flex = 91.3
+wrist_flex = 70.1
+wrist_roll = 0.1
+# gripper is deliberately absent, so homing never drags a held object across the
+# scene. It ends at 2.16 +/- 0.39 by itself.
+
+# ---------------------------------------------------------------- grasp sensing
+# OPTIONAL, AND OFF. The demo is graded by people: someone says "good" or "it dropped
+# it" and `mark` writes it down. That is the only grader the run loop needs, and it is
+# the one a judge trusts, because a sensor that is confidently wrong in front of them
+# is worse than no sensor at all.
+#
+# What follows is an extra, not a dependency. Leave `enabled = false` unless you have
+# measured it on your own arm and watched it agree with you several times running.
+# The gripper doubles as a grasp sensor: commanded shut on nothing it reaches its
+# closed value, shut on an object the jaws are held apart and it reads higher. That
+# lets a rollout grade itself instead of waiting for someone to remember to say
+# "good" -- see orchestrator/grasp.py, including why it is only trusted in one
+# direction. Measure the reference on YOUR arm with YOUR objects:
+#
+#   just capture-grasp      -- follow the prompts, then paste empty_pos below
+#
+# Only a failure the gripper can actually see is graded automatically; a human
+# `just mark` always overrides it.
+# empty_pos below is also measured from the demos: across those same 76 episodes the
+# gripper finishes at 2.16 +/- 0.39 (range 1.93 to 4.92), which is the jaws shut on
+# nothing, because every demo ends with the object released. Confirm on the arm with
+#     just grasp       # should say "empty"
+# before setting enabled = true. `just capture-grasp` measures it directly if you
+# want a second opinion; a holding value well above 2.2 + margin is what makes the
+# check meaningful, so check that your figurines actually hold the jaws open.
+[grasp]
+enabled = false   # flip to true once `just grasp` confirms empty_pos on your arm
+empty_pos = 2.2   # gripper position when shut on nothing (76 demo episodes)
+margin = 4.0      # how far past empty_pos counts as holding something
+
+# ---------------------------------------------------------------- how a step ends
+# A step ends when a PERSON says it is done: by voice ("done", "that's it"), from the
+# judges' screen, or with the Enter key in the terminal. Nothing ends it automatically.
+#
+# That is deliberate rather than lazy. ACT retries inside its own action chunks, so a
+# policy that fumbles a grasp will often have another go -- and anything that fires
+# mid-retry cuts off the recovery and turns a slow success into a failure. A person
+# watching knows the difference; a timer does not.
+#
+# So there is NO task timeout: --duration=0 is lerobot's own way of saying 24/7, and
+# the policy runs until a person ends it. A backstop proportional to each skill's p90
+# was the first attempt and was wrong -- it fired silently AS A SUCCESS partway through
+# a slow run, which is the worst way for a limit to behave.
+#
+# ceiling_s is a safety net, not a task limit: an arm left running with nobody watching
+# can knock things over and cook its motors. After this much wall clock, counting the
+# load, the step is stopped through the same clean path a person's stop uses. Ten
+# minutes is far past any real attempt. 0 removes even that.
+#
+# The timeout_s on each skill stays as its MEASURED p90 + 2.5 s. Nothing stops a step
+# at it any more; it is what `just skills` prints and what tells the agent roughly how
+# long a sequence will take, so it is still worth keeping honest.
+#
+# Set manual_stop = false to go back to each step ending at its own timeout_s.
+[run]
+manual_stop = true
+ceiling_s = 600
+
+# ---------------------------------------------------------------- finished yet?
+# ACT has no notion of being done: given --duration it keeps emitting actions for all
+# of it. A skill whose task takes 14 s with a 21 s duration spends 7 s waving around
+# after the cube is placed, three times over in a tower, and the operator asking for
+# the next thing lands mid-run.
+#
+# Every one of these policies ends by returning the arm to the same posture, so that
+# posture is the "done" signal. What it took to make that safe, measured over the 349
+# demo episodes behind the eight trained skills (orchestrator/settle.py has the long
+# version):
+#
+#   * "is the arm at the rest pose" is TRUE AT THE START of every episode too, since
+#     the operator resets to rest before recording. So the check waits to see the arm
+#     leave the posture first.
+#   * even then it fired mid-task in 5/50 tree and 3/50 push episodes, at 63-79% of
+#     the run: the arm really does pause near rest and then move again.
+#   * requiring the gripper to be shut on nothing as well -- the object released --
+#     brought that to ZERO fires with anything left to grasp or release, in all 349.
+#
+# Only shoulder_lift and elbow_flex are checked. Their end value is the tightest of
+# the six joints (median absolute deviation 0.8 and 0.2 degrees across every dataset,
+# against 3.5 for shoulder_pan and 6.8 for wrist_roll), so the tolerance can stay
+# narrow. The numbers below are the median final pose, which agreed to within a
+# degree across all seven datasets measured.
+#
+# `gate` ignores everything before that fraction of the skill's own timeout_s, which
+# covers a policy whose first move is too small to count as leaving the posture.
+#
+# Turn it on once you have watched one run per skill and seen it stop at the right
+# moment. With `enabled = false` every skill runs its full duration, exactly as before.
+[settle]
+enabled = false
+tolerance_deg = 4.0
+hold_s = 1.0             # 30 samples: a pass through the posture does not count
+gate = 0.35              # of timeout_s
+require_released = true  # the gripper must be shut on nothing; uses [grasp] values
+
+[settle.pose]
+shoulder_lift = -102.3
+elbow_flex = 96.0
+
+# ---------------------------------------------------------------- cube tower vision
+# OPTIONAL, AND OFF, for the same reason as [grasp] above: people grade this demo.
+# The camera is still worth having as a thing the robot can be ASKED to do -- "did you
+# build it right?" reads the colours back -- which is `verify_stack`, and that works
+# whether or not automatic grading is on.
+# The cube task is the one task with a visually checkable goal state: the cubes are
+# different colours, so the result is machine-readable. That makes "the colours are in
+# the order you asked for" real proof of success -- unlike the gripper, which is only
+# trusted when it reports a failure.
+#
+# HSV ranges are (h_lo, s_lo, v_lo, h_hi, s_hi, v_hi) on OpenCV's scales: H 0-179,
+# S and V 0-255. Red straddles the hue wrap, so it gets two ranges. These values WILL
+# need tuning under the judging station's lights:
+#
+#   just colours          -- prints what it detects now and writes outputs/vision/last_stack.png
+#
+# Raise min_blob_px if it latches onto something that is not a cube; raise
+# align_tolerance_px if a real tower is being called a row.
+# expected_cubes is 3: the finished tower is three cubes, built in two moves plus a
+# push. Confirm what colour the third cube actually is with `just colours` -- only
+# purple and green are named by the policies, and an unlisted colour reads as a
+# missing cube rather than as an error.
+[stack]
+enabled = false
+camera = "front"
+expected_cubes = 3
+min_blob_px = 300
+align_tolerance_px = 60
+
+# purple and green are the pair this policy actually handles, so those two ranges
+# are the ones worth tuning with `just colours`. blue's upper hue is pulled back to
+# 118 so it cannot swallow the purple cube: the two are neighbours on the hue circle
+# and an overlap shows up as the verifier confidently reporting the wrong colour.
+[stack.colours]
+red = [[0, 120, 70, 10, 255, 255], [170, 120, 70, 179, 255, 255]]
+green = [[40, 80, 60, 85, 255, 255]]
+blue = [[95, 100, 60, 118, 255, 255]]
+purple = [[125, 60, 50, 155, 255, 255]]
+
+# ---------------------------------------------------------------- task 1: toy packing
+# One ACT policy per figurine, because ACT has no language input: the `task` string
+# below is recorded and passed along but the policy cannot read it. Which figurine to
+# pick is therefore a choice of POLICY, never a choice of prompt.
+#
+# `task` is copied verbatim from each dataset's meta/tasks.parquet, so the journal and
+# any later SmolVLA fine-tune see the same wording the demos were recorded with.
+#
+# timeout_s is passed to lerobot as --duration, and ACT has no idea when it is
+# finished: it keeps emitting actions for the whole duration, so a generous timeout
+# means the arm carries on moving long after the figurine is in the box, and the next
+# skill cannot start. Size it from the demos instead (seconds, measured at 30 fps):
+#
+#                        median   p90    max
+#   bear (bear_horizontal) 11.6    15.2   27.9
+#   snowman                12.3    14.6   17.0
+#   tree (tree_horizontal) 12.1    13.8   14.6
+#
+# Every timeout_s in this file is p90 + 2.5 s, rounded up: enough for a slow run, no
+# long tail of undirected motion. Re-measure with the snippet in docs/PLAYBOOK.md if
+# you record more demos.
+#
+# `object` is a short key that names a policy. `aliases` is what a person might say
+# out loud instead, because a judge says "the polar bear", not "bear", and the agent
+# passes along roughly what it heard. Matching widens key -> alias -> key-as-a-word
+# -> alias-as-a-word, so "put that Christmas tree in the box" resolves to `tree`.
+# Mishearings belong here too: speech-to-text turns "tree" into "three" constantly.
+
+# The bear runs on bear_horizontal (50 episodes, recorded with the bear lying down),
+# which replaced pick_bear_mix12 -- a merge of three earlier sets that only ever
+# existed on the cloud machine and so was never in Mosaico. bear_horizontal is, so
+# every trained skill now has its demonstrations in the shared store.
+# outputs/pulled/pick_bear_mix12_act is the old one and is no longer referenced.
+[[skill]]
+name = "pick_and_box"
+object = "bear"
+aliases = ["polar bear", "white bear", "teddy", "teddy bear", "bear figurine"]
+dataset = "bear_horizontal"
+policy = "outputs/pulled/bear_horizontal_act"
+task = "Put the bear in the box"
+timeout_s = 18
+speaks = "Picking up the bear and putting it in the box."
+
+# The snowman is the one skill that does not finish at the shared posture: its elbow
+# ends at 90.9 rather than 96.0, five degrees outside the tolerance, so the check
+# would never fire. Measured over its own 50 episodes (median absolute deviation 1.4).
+[[skill]]
+name = "pick_and_box"
+object = "snowman"
+settle_pose = { elbow_flex = 90.9 }
+aliases = ["snow man", "frosty"]
+dataset = "pick_snowman_final"
+policy = "outputs/pulled/pick_snowman_final_act"
+task = "Put the snowman in the box"
+timeout_s = 20
+speaks = "Picking up the snowman and putting it in the box."
+
+# The tree runs on tree_horizontal (50 episodes, recorded with the tree lying down),
+# which replaced pick_tree_mix13: tighter demos, so a shorter and more honest timeout.
+# outputs/pulled/pick_tree_mix13_act is the old one and is no longer referenced.
+[[skill]]
+name = "pick_and_box"
+object = "tree"
+aliases = ["christmas tree", "xmas tree", "fir tree", "pine tree",
+           "christmas three", "chirstmas three", "christmas tre"]
+dataset = "tree_horizontal"
+policy = "outputs/pulled/tree_horizontal_act"
+task = "Put the tree in the box"
+timeout_s = 16
+speaks = "Picking up the tree and putting it in the box."
+
+# ---------------------------------------------------------------- task 3: cube tower
+# The three-cube tower is FOUR policies and two orders of play, not one policy.
+#
+# A cube can only be placed on a cube that is already down, so the tower is built in
+# two moves and then nudged square:
+#
+#   from the left    purple_first -> green_on_purple -> push_stack
+#   from the right   green_first  -> purple_on_green -> push_stack
+#
+# "purple_first" is the move that puts the purple cube down as the base, so the cube
+# that goes on top of it next is the green one -- and the mirror image for green.
+# That pairing is what the [[sequence]] blocks at the bottom of this file encode; if
+# the table turns out to be laid out the other way round, swap the two second steps
+# there and nothing else needs to change.
+#
+# ACT cannot read `task`, so each move is its own policy and `object` is what tells
+# them apart. The task strings below are copied verbatim from each dataset's
+# meta/tasks.parquet; note that the two "_first" datasets were labelled with the GOAL
+# of the whole tower ("...with the purple cube at the bottom") even though the policy
+# performs only the first move. ACT cannot read it either way.
+#
+# Demo lengths, seconds at 30 fps, and timeout_s = p90 + 2.5 s rounded up:
+#
+#                     episodes  median   p90    max   timeout_s
+#   purple_first          50     14.3    18.4   39.2     21
+#   green_on_purple       49     15.2    18.4   22.2     21
+#   green_first           50     16.7    24.4   30.1     27
+#   purple_on_green       50     15.2    20.9   30.0     23
+#   push_tower            50      9.3    13.6   20.0     16
+#
+# so a tower is about 58 seconds of motion from the left and 64 from the right, plus
+# roughly 8 seconds of model load per step.
+#
+# `aliases` deliberately does NOT contain a bare "purple" or "green": with four
+# stacking moves a bare colour is ambiguous, and guessing wrong here puts a cube on
+# the table instead of on the tower. Asking which move beats guessing.
+# `spoken_as` exists because the default phrasing would have the robot say
+# "stack cube the purple first" out loud.
+
+[[skill]]
+name = "stack_cube"
+object = "purple_first"
+steps_only = true   # a step of a tower, never offered on its own
+aliases = ["purple first", "purple base", "purple cube first", "first purple",
+           "start with the purple", "start with the purple cube"]
+spoken_as = "put the purple cube down first"
+dataset = "stack_purple_first"
+policy = "outputs/pulled/stack_purple_first_act"
+task = "Stack the three cubes with the purple cube at the bottom"
+timeout_s = 21
+speaks = "Putting the purple cube down first."
+
+[[skill]]
+name = "stack_cube"
+object = "green_on_purple"
+steps_only = true   # a step of a tower, never offered on its own
+aliases = ["green on purple", "green on the purple", "green on top of the purple",
+           "green cube on the purple cube", "green cube on the purple",
+           "green cube on the purple one", "green on top"]
+spoken_as = "stack the green cube on the purple one"
+dataset = "stack_green_on_purple"
+policy = "outputs/pulled/stack_green_on_purple_act"
+task = "Stack the green cube on top of the purple cube"
+timeout_s = 21
+speaks = "Stacking the green cube on the purple one."
+
+[[skill]]
+name = "stack_cube"
+object = "green_first"
+steps_only = true   # a step of a tower, never offered on its own
+aliases = ["green first", "green base", "green cube first", "first green",
+           "start with the green", "start with the green cube"]
+spoken_as = "put the green cube down first"
+dataset = "stack_green_first"
+policy = "outputs/pulled/stack_green_first_act"
+task = "Stack the three cubes with the green cube at the bottom"
+timeout_s = 27
+speaks = "Putting the green cube down first."
+
+[[skill]]
+name = "stack_cube"
+object = "purple_on_green"
+steps_only = true   # a step of a tower, never offered on its own
+aliases = ["purple on green", "purple on the green", "purple on top of the green",
+           "purple cube on the green cube", "purple cube on the green",
+           "purple cube on the green one", "purple on top", "violet on the green"]
+spoken_as = "stack the purple cube on the green one"
+dataset = "stack_purple_on_green"
+policy = "outputs/pulled/stack_purple_on_green_act"
+task = "Stack the purple cube on top of the green cube"
+timeout_s = 23
+speaks = "Stacking the purple cube on the green one."
+
+# The move that finishes every tower: square the stack up once it is three high.
+# `ends_holding = true` for a skill that should finish WITH the object in the gripper;
+# the default (false) means the skill puts the object down somewhere.
+# `settle` off for the push: it never grasps anything, so the "object released"
+# guard is vacuous here and cannot catch a false fire -- and 3 of its 50 demos do
+# pause at the rest posture partway through, one of them 4.5 s before the end. It is
+# also the shortest skill (9 s against a 16 s duration), so there is little to save.
+# Turn it on if you would rather have the speed and can live with a short push.
+[[skill]]
+name = "push_stack"
+settle = false
+aliases = ["push the tower", "straighten the tower", "square it up", "nudge the tower"]
+spoken_as = "push the tower straight"
+dataset = "push_tower"
+policy = "outputs/pulled/push_tower_act"
+task = "Push the cube tower forward by 1 cm"
+timeout_s = 16
+speaks = "Pushing the stack."
+
+# ---------------------------------------------------------------- task 2: shape rack
+# One policy per shape, same as the figurines and for the same reason: ACT cannot read
+# `task`, so which shape to place is a choice of POLICY.
+#
+# All five shapes are trained.
+#
+# Demo lengths, seconds at 30 fps, timeout_s = p90 + 2.5 rounded up as everywhere else:
+#
+#               episodes  median   p90    max   timeout_s
+#   circle          60      20.0    28.7   30.0     31
+#   rectangle       58      14.4    17.7   24.0     21
+#   square          60      14.6    18.1   26.1     21
+#   triangle        59      14.0    19.7   23.7     23
+#   pentagon        60      14.8    19.3   22.3     22
+#
+# The circle is the slow one by a wide margin -- 20 s median against 14 for the other
+# two -- so it gets ten seconds more. Do not give them all the same timeout: a
+# generous one is undirected motion the next step has to wait out.
+#
+# All five finish at the shared [settle.pose] (shoulder_lift -101.9 to -102.7,
+# elbow_flex 96.0 to 96.2, median absolute deviation at most 0.9), so none needs a
+# `settle_pose` override. Replaying the settle check over their 297 episodes fires 70
+# times with ZERO fires that had anything left to grasp or release -- which matters
+# less now that nothing stops a step automatically, but is worth knowing if
+# [run] manual_stop is ever turned off.
+#
+# `spoken_as` because the default would have the robot say "place on rack the circle".
+# The skill NAME must stay `place_on_rack`: the judges' screen maps skills to scenes
+# by that prefix (orchestrator/ui/index.html, sceneFor), so renaming it would stop
+# Task 2 appearing on the screen.
+
+[[skill]]
+name = "place_on_rack"
+object = "circle"
+aliases = ["round", "round one", "disc", "circle shape", "the round shape"]
+spoken_as = "put the circle on the rack"
+dataset = "shape_circle"
+policy = "outputs/pulled/shape_circle_act"
+task = "Put the circle on the rack"
+timeout_s = 31
+speaks = "Putting the circle on the rack."
+
+[[skill]]
+name = "place_on_rack"
+object = "rectangle"
+aliases = ["oblong", "rectangular", "rectangle shape", "the long one"]
+spoken_as = "put the rectangle on the rack"
+dataset = "shape_rectangle"
+policy = "outputs/pulled/shape_rectangle_act"
+task = "Put the rectangle on the rack"
+timeout_s = 21
+speaks = "Putting the rectangle on the rack."
+
+[[skill]]
+name = "place_on_rack"
+object = "square"
+aliases = ["square shape", "the square one"]
+spoken_as = "put the square on the rack"
+dataset = "shape_square"
+policy = "outputs/pulled/shape_square_act"
+task = "Put the square on the rack"
+timeout_s = 21
+speaks = "Putting the square on the rack."
+
+[[skill]]
+name = "place_on_rack"
+object = "triangle"
+aliases = ["triangular", "triangle shape", "the pointy one"]
+spoken_as = "put the triangle on the rack"
+dataset = "shape_triangle"
+policy = "outputs/pulled/shape_triangle_act"
+task = "Put the triangle on the rack"
+timeout_s = 23
+speaks = "Putting the triangle on the rack."
+
+[[skill]]
+name = "place_on_rack"
+object = "pentagon"
+aliases = ["pentagonal", "pentagon shape", "the five sided one", "five sided"]
+spoken_as = "put the pentagon on the rack"
+dataset = "shape_pentagon"
+policy = "outputs/pulled/shape_pentagon_act"
+task = "Put the pentagon on the rack"
+timeout_s = 22
+speaks = "Putting the pentagon on the rack."
+
+# ---------------------------------------------------------------- sequences
+# A chain of skills under one name, because a person asks for the tower and not for
+# three separate moves. Keeping the order here rather than in the voice agent's
+# prompt means the robot cannot be talked into stacking in an order that physically
+# cannot work, and the typed path (`just sequence tower_from_left`) runs exactly what
+# the voice path runs.
+#
+# `steps` are skill keys, "<name>:<object>", and they are checked when the registry
+# loads: a typo refuses to load rather than stopping a demo halfway through with a
+# half-built tower.
+#
+# `aliases` here are the GOAL-level phrasings -- "from the left", "purple at the
+# bottom" -- while the individual moves keep the move-level ones ("purple first").
+# A sequence is matched before a single skill, so asking for the goal builds the
+# whole tower, and asking for one move still runs just that move.
+
+[[sequence]]
+name = "tower_from_left"
+aliases = ["from the left", "left", "left side", "starting from the left",
+           "start from the left", "tower from the left", "left tower",
+           "purple at the bottom", "purple on the bottom", "purple underneath"]
+spoken_as = "build the tower from the left"
+steps = ["stack_cube:purple_first", "stack_cube:green_on_purple", "push_stack"]
+speaks = "Building the tower from the left: purple down first, then green on top, then I square it up."
+
+[[sequence]]
+name = "tower_from_right"
+aliases = ["from the right", "right", "right side", "starting from the right",
+           "start from the right", "tower from the right", "right tower",
+           "green at the bottom", "green on the bottom", "green underneath"]
+spoken_as = "build the tower from the right"
+steps = ["stack_cube:green_first", "stack_cube:purple_on_green", "push_stack"]
+speaks = "Building the tower from the right: green down first, then purple on top, then I square it up."
+
+# The rack, all of it. Independent placements, so unlike the tower the order is not
+# forced by physics -- it runs slowest first, because if time runs out mid-demo the
+# shapes left undone are the quick ones.
+#
+# Nothing spoken here counts the shapes. It said "all three" until the triangle
+# landed, and would have said it wrongly for a day; with the pentagon still to come,
+# "all the shapes" stays true however many there are.
+#
+# Five placements, so about two minutes of motion by the demos' own pace, and nothing
+# will end a step on its own: say what it is doing and end each one by hand (`next`,
+# Enter, or the screen). Drop a shape from `steps` if the whole rack is too long to
+# hold a judge's attention -- the shapes all stay individually requestable.
+[[sequence]]
+name = "rack_all_shapes"
+aliases = ["all the shapes", "every shape", "fill the rack", "the whole rack",
+           "all the shapes on the rack", "do the rack", "shapes on the rack"]
+spoken_as = "put all the shapes on the rack"
+steps = ["place_on_rack:circle", "place_on_rack:triangle", "place_on_rack:pentagon",
+         "place_on_rack:rectangle", "place_on_rack:square"]
+speaks = "Putting all the shapes on the rack, slowest first: the circle, the triangle, the pentagon, the rectangle, then the square."

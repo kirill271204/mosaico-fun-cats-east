@@ -50,18 +50,48 @@ extract name +filters:
     test -n "$names" || (echo "No sequence matches: $*" && exit 1); \
     mosaicolabs.lerobot_extractor $names --lerobot-path outputs --name "{{ name }}" {{ _conn }}
 
-# train a policy on outputs/<name>, saved in outputs/train/<name>_<policy>: just train pick act 20000
+# `just upload` (laptop) drops datasets in data/, `just extract` (Mosaico) builds them in
+# outputs/, so the root is resolved at run time instead of being hard-coded to one of them.
+
+# train a policy on data/<name> or outputs/<name>: just train pick act 20000
 train name policy="act" steps="20000" *args="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root=""
+    for candidate in "data/{{ name }}" "outputs/{{ name }}"; do
+        if [[ -f "$candidate/meta/info.json" ]]; then root="$candidate"; break; fi
+    done
+    if [[ -z "$root" ]]; then
+        echo "No dataset at data/{{ name }} or outputs/{{ name }}." >&2
+        echo "Send one from the laptop with 'just upload {{ name }}', or build one from" >&2
+        echo "Mosaico with 'just extract {{ name }} --locator \"*_{{ name }}_*\"'." >&2
+        exit 1
+    fi
+    echo "Training {{ policy }} on $root for {{ steps }} steps."
     env -u LD_LIBRARY_PATH \
-    uv run lerobot-train {{ _repo }}{{ name }} --dataset.root="outputs/{{ name }}" \
+    uv run lerobot-train {{ _repo }}{{ name }} --dataset.root="$root" \
         --policy.type={{ policy }} --policy.device={{ device }} --policy.push_to_hub=false \
         --steps={{ steps }} --output_dir=outputs/train/{{ name }}_{{ policy }} \
         --trackio.enable=true --trackio.project={{ _project }} \
-        --trackio.run_name={{ name }}_{{ policy }} {{ args }} \
-        # --dataset.repo_id=local/my_dataset \
-        # --dataset.root="outputs/{{ name }}" \
-        # --dataset.streaming=true \
-        
+        --trackio.run_name={{ name }}_{{ policy }} {{ args }}
+
+# Why train-skill's settings differ from `just train`'s defaults:
+#   --batch_size=32                  the default 8 wastes the GPU and trains slower per epoch
+#   image_transforms.enable=true     the judges set the scene and the lighting, not you:
+#                                    augmentation is what buys the generalisation points
+#   temporal_ensemble_coeff + n_action_steps=1
+#                                    blends overlapping action chunks instead of replaying a
+#                                    100-step chunk blind. Steadier final positioning, which is
+#                                    what peg insertion and cube stacking actually fail on.
+#                                    Slower per control step: drop it if the arm cannot keep up.
+
+# train one sub-skill with the settings tuned for this hackathon: just train-skill box_reindeer
+train-skill name steps="20000" *args="":
+    just train {{ name }} act {{ steps }} \
+        --batch_size={{ env("BATCH_SIZE", "32") }} \
+        --dataset.image_transforms.enable=true \
+        --policy.temporal_ensemble_coeff=0.01 --policy.n_action_steps=1 {{ args }}
+
 # serve the trackio dashboard of `just train` runs on port 7860 (view it from the laptop with `just dashboard`)
 dashboard:
     uv run trackio show --project {{ _project }}

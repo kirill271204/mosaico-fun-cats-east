@@ -71,13 +71,33 @@ pull path:
     mkdir -p outputs/pulled
     rsync -az --progress "{{ cloud }}:{{ cloud_dir }}/{{ path }}" outputs/pulled/
 
+# `just pull` on a run folder copies every intermediate checkpoint and its optimiser
+# state -- 2.4 GB for a 20k-step ACT run, of which only 198 MB is the policy. This
+# copies checkpoints/last/pretrained_model alone, into the layout skills.toml expects
+# (outputs/pulled/<run>/checkpoints/last/pretrained_model).
+#
+# -L matters: `last` is a symlink to the highest checkpoint on the cloud machine, so
+# without it rsync copies a dangling link and the policy looks untrained.
+
+# bring back ONLY the final weights of a training run: just pull-policy pick_bear_mix12_act
+pull-policy run:
+    mkdir -p "outputs/pulled/{{ run }}/checkpoints/last"
+    rsync -azL --progress \
+        "{{ cloud }}:{{ cloud_dir }}/outputs/train/{{ run }}/checkpoints/last/pretrained_model" \
+        "outputs/pulled/{{ run }}/checkpoints/last/"
+    @test -f "outputs/pulled/{{ run }}/checkpoints/last/pretrained_model/model.safetensors" \
+        && echo "{{ run }}: weights in place -- add it to skills.toml as policy = \"outputs/pulled/{{ run }}\"" \
+        || (echo "{{ run }}: no model.safetensors arrived, check the run name with: ssh {{ cloud }} 'ls {{ cloud_dir }}/outputs/train'" && exit 1)
+
 # show the cloud machine's training dashboard at http://localhost:<port> (Ctrl-C to stop)
 dashboard port="7860":
     @echo "Dashboard: http://localhost:{{ port }}"
     ssh -t -L {{ port }}:127.0.0.1:7860 {{ cloud }} 'bash -lc "cd {{ cloud_dir }} && just dashboard"'
 
+# lerobot-rollout ignores the camera rename map saved at training time (SmolVLA needs
+# it), so it is read back out of the checkpoint here.
+
 # run a trained policy on the arm: just rollout outputs/pulled/pick_act "Pick up the red cube"
-# lerobot-rollout ignores the camera rename map saved at training time (SmolVLA needs it), so it is read back from the checkpoint
 rollout run task:
     ckpt="{{ run }}/checkpoints/last/pretrained_model"; \
     rename=$(python3 -c 'import json,sys; m=json.load(open(sys.argv[1])).get("rename_map") or {}; print(json.dumps(m) if m else "")' "$ckpt/train_config.json"); \
@@ -87,3 +107,127 @@ rollout run task:
 # Mosaico can't read MP4 videos: refuse a dataset whose images aren't stored in its parquet files
 _check-parquet dir:
     @python3 -c 'import json,sys; d=sys.argv[1]; f=json.load(open(d+"/meta/info.json"))["features"]; v=[k for k,x in f.items() if x.get("dtype")=="video"]; sys.exit(f"{d} stores {v} as MP4 video, which Mosaico cannot read: re-record with just record") if v else print(f"{d}: images stored in parquet")' "{{ dir }}"
+
+# ---------------------------------------------------------------- voice orchestrator
+# See ../docs/ARCHITECTURE.md and ../docs/VOICE_AGENT.md.
+
+# start the tool server AND the ngrok tunnel, check both, print the dashboard URLs
+up:
+    scripts/run-voice.sh
+
+# the same, with no arm and no policy needed: every skill is a timed no-op
+up-rehearse:
+    scripts/run-voice.sh --rehearse
+
+# serve the tool endpoints only, no tunnel (Ctrl-C to stop)
+voice-server:
+    uv run python -m orchestrator.server
+
+# Runs go to a separate journal and never count as real results.
+
+# rehearse the conversation with no arm and no trained policy (every skill is a no-op)
+rehearse:
+    REHEARSAL=1 uv run python -m orchestrator.server
+
+# Turning [settle] on in skills.toml makes a skill stop as soon as the arm comes back
+# to its rest posture with the gripper empty, instead of running its full duration.
+# Watch one run per skill first: `just skill stack_cube purple_first` prints
+# "stopped early: the arm settled back, N.Ns before the duration ran out".
+
+# The ElevenLabs dashboard is filled in by hand, so its idea of what the robot can do
+# drifts away from skills.toml silently -- a stale `object` description does not error,
+# the agent just keeps offering figurines that are not there. This generates the text.
+
+# SO Claus's system prompt, or `just prompt first` for the opening line
+prompt *args:
+    @scripts/prompt.sh {{ args }}
+
+# does every tool endpoint answer? just check-tools [local]
+check-tools *args:
+    scripts/check-tools.sh {{ args }}
+
+# print the ElevenLabs tool configuration to paste: just agent-tools [--core] [--all] [--json]
+agent-tools *args:
+    uv run python -m orchestrator.cli agent-tools {{ args }}
+
+# which sub-skills and sequences are registered, and which have a trained policy
+skills:
+    uv run python -m orchestrator.cli skills
+
+# read the arm's current pose and print it as a [home.pose] block for skills.toml
+capture-home:
+    uv run python -m orchestrator.cli capture-home
+
+# measure the gripper's empty and holding values, for automatic grasp checking
+capture-grasp:
+    uv run python -m orchestrator.cli capture-grasp
+
+# what cube colours can the camera see? writes an annotated frame for tuning
+colours:
+    uv run python -m orchestrator.cli colours
+
+# check the tower against a requested order: just verify "red green blue"
+verify order="":
+    uv run python -m orchestrator.cli verify {{ order }}
+
+# is the gripper holding something right now?
+grasp:
+    uv run python -m orchestrator.cli grasp
+
+# drive the arm to the home pose in skills.toml
+home:
+    uv run python -m orchestrator.cli home
+
+# run one sub-skill on the arm: just skill pick_and_box bear | just skill stack_cube purple_on_green
+skill name object="":
+    uv run python -m orchestrator.cli run {{ name }} {{ object }}
+
+# run a whole chain of skills: just sequence tower_from_left | just sequence tower_from_right
+sequence name:
+    uv run python -m orchestrator.cli sequence {{ name }}
+
+# plan and run a spoken-style instruction, typed: just order "pack the bear and the tree"
+order sentence:
+    uv run python -m orchestrator.cli order {{ quote(sentence) }}
+
+# grade the last rollout: just mark success | just mark failure "dropped it"
+mark outcome notes="":
+    uv run python -m orchestrator.cli mark {{ outcome }} {{ notes }}
+
+# success rate of a sub-skill from the rollout journal: just stats pick_and_box
+stats name="":
+    uv run python -m orchestrator.cli stats {{ name }}
+
+# how many episodes we and every other team have in Mosaico (asks the cloud machine)
+data-report:
+    uv run python -m orchestrator.cli data
+
+# copy the rollout journal to the cloud machine, so the evaluation record is backed up
+upload-journal:
+    rsync -az --progress outputs/journal "{{ cloud }}:{{ cloud_dir }}/outputs/"
+
+# Mosaico holds what the policies were TRAINED on; this puts back what they DID.
+# Each publish is one sequence, <TEAM>_demo_<when>, holding every run in the journal
+# with the spoken instruction, the policy, the timings and the grade. Queryable
+# alongside the demonstrations: `mosaico sequence ls -m kind=demo_runs`.
+
+# publish the demo runs to Mosaico: just publish-runs [--dry-run] [--since 2026-11-29]
+publish-runs *args:
+    ssh {{ cloud }} 'mkdir -p "{{ cloud_dir }}/outputs/journal" "{{ cloud_dir }}/scripts"'
+    rsync -az outputs/journal/rollouts.jsonl "{{ cloud }}:{{ cloud_dir }}/outputs/journal/"
+    rsync -az ../cloud/scripts/publish_runs.py "{{ cloud }}:{{ cloud_dir }}/scripts/"
+    ssh {{ cloud }} 'bash -lc "cd {{ cloud_dir }} && uv run python scripts/publish_runs.py outputs/journal/rollouts.jsonl {{ args }}"'
+
+# what this robot has shared with Mosaico, and how big the shared store is
+store:
+    uv run python -m orchestrator.cli store
+
+# how the last run went, in the robot's own words: just last | just last 5
+last count="1":
+    uv run python -m orchestrator.cli last {{ count }}
+
+# The server does this by itself when MOSAICO_AUTOPUBLISH=1; this is the manual nudge.
+
+# publish every finished run that is not in Mosaico yet, one sequence each: just publish [--dry-run]
+publish *args:
+    uv run python -m orchestrator.cli publish {{ args }}

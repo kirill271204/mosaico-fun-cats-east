@@ -201,6 +201,34 @@ with `tmux attach -t train`.
 
 When it's done, go back to your laptop and [bring the policy back](#6-bring-back-a-trained-policy-and-run-it).
 
+## Voice-driven skill orchestrator
+
+This fork adds a voice layer on top of the recording/training loop: a judge speaks, an
+ElevenLabs agent turns the sentence into a sequence of short sub-skills, the arm runs them
+one at a time, and the robot answers questions about its own reliability from its rollout
+journal and from Mosaico.
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — how the pieces fit, and the known limits
+- [docs/CODE_TOUR.md](docs/CODE_TOUR.md) — one spoken sentence traced to a motor command, then file by file: read this before changing the orchestrator
+- [docs/CHEATSHEET.md](docs/CHEATSHEET.md) — demo day: how to launch it, every terminal command, every thing you can say.
+- [docs/VOICE_AGENT.md](docs/VOICE_AGENT.md) — wiring the ElevenLabs agent, tool by tool
+- [docs/PLAYBOOK.md](docs/PLAYBOOK.md) — what to build in what order, and how to record
+
+The sub-skill registry is [`laptop/skills.toml`](laptop/skills.toml): one entry per trained
+policy. Drive the whole thing without a microphone while you develop:
+
+```bash
+cd laptop
+just capture-home                                 # record the pose every skill starts from
+just skills                                       # what is registered, what is trained
+just skill pick_and_box bear                      # run one sub-skill on the arm
+just order "pack the bear and the tree"           # plan and run, typed
+just mark success                                 # grade the last rollout
+just stats pick_and_box                           # success rate from the journal
+just voice-server                                 # the tool endpoints for the voice agent
+just up                                           # ...or that plus the ngrok tunnel, checked
+```
+
 ## Going further
 
 The `just` commands only fill in the options for this setup. Run the tools directly for anything

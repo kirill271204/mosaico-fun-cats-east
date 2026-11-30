@@ -46,6 +46,14 @@ push name *args: (_check-parquet "data/" + name)
         --metadata {{ quote('{"team": "' + team + '", "dataset": "' + name + '"}') }} \
         {{ _conn }} {{ if _api_key != "" { "--api-key " + _api_key } else { "" } }} {{ args }}
 
+# turn the video copy that `just upload` (laptop) sends, data-video/<name>, back into the image dataset data/<name>
+# that `just push` reads (PNG frames in parquet). An older data/<name> is kept as data/<name>.old-<time>.
+decode name:
+    rm -rf "data/.{{ name }}.decoding"
+    uv run scripts/convert_to_images.py "data-video/{{ name }}" "data/.{{ name }}.decoding"
+    if [ -e "data/{{ name }}" ]; then mv "data/{{ name }}" "data/{{ name }}.old-$(date +%H%M%S)"; fi
+    mv "data/.{{ name }}.decoding" "data/{{ name }}"
+
 # rebuild data/<name> from the sequences matching `mosaico sequence ls` filters: just extract picks --locator 'team-07_pick_*'
 extract name +filters:
     shift; names=$(mosaico sequence ls -o csv "$@" | grep -v '^No sequences found' | cut -d, -f1); \

@@ -45,7 +45,9 @@ if wrist is None or front is None:
 # Recording and rollout MUST use the same sizes: never change them between a dataset and its policy.
 def size(var, default):
     w, h = os.environ.get(var, default).lower().split("x")
-    return f"width: {int(w)}, height: {int(h)}, fps: 30"
+    # warmup_s: LeRobot waits this long for the first frame of a camera (default 1 s); the Innomaker sometimes
+    # needs longer right after another program released it, and then recording aborts before it starts.
+    return f"width: {int(w)}, height: {int(h)}, fps: 30, warmup_s: 3"
 
 wrist_fmt = size("WRIST_CAM_SIZE", "640x360")
 front_fmt = size("FRONT_CAM_SIZE", "320x240")

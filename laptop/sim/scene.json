@@ -1,0 +1,51 @@
+{
+  "box": {
+    "center": [
+      0.337670332404887,
+      0.1393835572167151
+    ],
+    "size": 0.16,
+    "height": 0.2
+  },
+  "source": "/Users/killwill27/mosaico-data/bear_horizontal",
+  "drops": 41,
+  "last": "box",
+  "sources": {
+    "box": "bear_horizontal (45 releases)",
+    "rack": "shape_square, shape_triangle, shape_pentagon (191 releases)"
+  },
+  "rack": {
+    "center": [
+      0.30533344655561945,
+      -0.009266517222685197
+    ],
+    "yaw": 1.5867787674693017,
+    "learned": true,
+    "direction": "fitted",
+    "releases": 179,
+    "named_stations": 3
+  },
+  "objects": [
+    {
+      "kind": "snowman",
+      "pos": [
+        0.3,
+        -0.1
+      ]
+    },
+    {
+      "kind": "bear",
+      "pos": [
+        0.3,
+        0.02
+      ]
+    },
+    {
+      "kind": "tree",
+      "pos": [
+        0.22,
+        -0.1
+      ]
+    }
+  ]
+}

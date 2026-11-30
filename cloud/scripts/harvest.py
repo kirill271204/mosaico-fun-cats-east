@@ -175,7 +175,7 @@ def main() -> None:
     ap.add_argument("--once", action="store_true", help="one pass; extracts settled-looking datasets immediately")
     ap.add_argument("--out", type=Path, default=Path("outputs"))
     ap.add_argument("--skip-team", action="append", default=[], help="team prefix to skip (repeatable)")
-    ap.add_argument("--host", default=os.environ.get("MOSAICO_HOST", "172.31.37.219"))
+    ap.add_argument("--host", default=os.environ.get("MOSAICO_HOST", "localhost"))
     ap.add_argument("--port", default=os.environ.get("MOSAICO_PORT", "6726"))
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)

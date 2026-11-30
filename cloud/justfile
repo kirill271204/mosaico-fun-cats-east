@@ -18,6 +18,8 @@ _api_key := env("MOSAICO_API_KEY", "")
 # the mosaico CLI reads its server address from here
 export MOSAICO_DAEMON_URL := mosaico_host + ":" + mosaico_port
 device := env("DEVICE", "cuda")
+smolvla_rename := env("SMOLVLA_RENAME", '{"observation.images.front": "observation.images.camera1", "observation.images.wrist": "observation.images.camera2"}')
+smolvla_batch := env("SMOLVLA_BATCH", "64")
 _conn := "--host " + mosaico_host + " --port " + mosaico_port
 # LeRobot wants a dataset id; "local/<name>" is just a label, the data lives in data/<name>
 _repo := "--dataset.repo_id=local/"
@@ -44,11 +46,23 @@ push name *args: (_check-parquet "data/" + name)
         --metadata {{ quote('{"team": "' + team + '", "dataset": "' + name + '"}') }} \
         {{ _conn }} {{ if _api_key != "" { "--api-key " + _api_key } else { "" } }} {{ args }}
 
+# turn the video copy that `just upload` (laptop) sends, data-video/<name>, back into the image dataset data/<name>
+# that `just push` reads (PNG frames in parquet). An older data/<name> is kept as data/<name>.old-<time>.
+decode name:
+    rm -rf "data/.{{ name }}.decoding"
+    uv run scripts/convert_to_images.py "data-video/{{ name }}" "data/.{{ name }}.decoding"
+    if [ -e "data/{{ name }}" ]; then mv "data/{{ name }}" "data/{{ name }}.old-$(date +%H%M%S)"; fi
+    mv "data/.{{ name }}.decoding" "data/{{ name }}"
+
 # rebuild data/<name> from the sequences matching `mosaico sequence ls` filters: just extract picks --locator 'team-07_pick_*'
 extract name +filters:
     shift; names=$(mosaico sequence ls -o csv "$@" | grep -v '^No sequences found' | cut -d, -f1); \
     test -n "$names" || (echo "No sequence matches: $*" && exit 1); \
     mosaicolabs.lerobot_extractor $names --lerobot-path outputs --name "{{ name }}" {{ _conn }}
+
+# pull every team's datasets out of Mosaico into outputs/pool_<TEAM>_<dataset>, polling until Ctrl+C (read only; index in outputs/pool_index.md): just harvest [--once] [--skip-team X]
+harvest *args:
+    uv run python scripts/harvest.py --host {{ mosaico_host }} --port {{ mosaico_port }} "$@"
 
 # `just upload` (laptop) drops datasets in data/, `just extract` (Mosaico) builds them in
 # outputs/, so the root is resolved at run time instead of being hard-coded to one of them.
@@ -91,6 +105,17 @@ train-skill name steps="20000" *args="":
         --batch_size={{ env("BATCH_SIZE", "32") }} \
         --dataset.image_transforms.enable=true \
         --policy.temporal_ensemble_coeff=0.01 --policy.n_action_steps=1 {{ args }}
+
+# fine-tune the pretrained SmolVLA (lerobot/smolvla_base) on outputs/<name>, saved in outputs/train/<name>_smolvla: just finetune pick 20000
+# smolvla_base names its cameras camera1/2/3: SMOLVLA_RENAME in .env maps our camera names onto them
+finetune name steps="20000" *args="":
+    env -u LD_LIBRARY_PATH \
+    uv run lerobot-train {{ _repo }}{{ name }} --dataset.root="outputs/{{ name }}" \
+        --policy.path=lerobot/smolvla_base --policy.device={{ device }} --policy.push_to_hub=false \
+        --rename_map={{ quote(smolvla_rename) }} \
+        --steps={{ steps }} --batch_size={{ smolvla_batch }} --output_dir=outputs/train/{{ name }}_smolvla \
+        --trackio.enable=true --trackio.project={{ _project }} \
+        --trackio.run_name={{ name }}_smolvla {{ args }}
 
 # serve the trackio dashboard of `just train` runs on port 7860 (view it from the laptop with `just dashboard`)
 dashboard:

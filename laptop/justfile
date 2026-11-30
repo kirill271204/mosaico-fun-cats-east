@@ -20,8 +20,18 @@ _teleop := "--teleop.type=so101_leader --teleop.port=" + env("LEADER_PORT", "/de
 # cameras are looked up by name at run time (macOS renumbers them on every USB re-enumeration);
 # set CAMERAS in .env to override. See scripts/resolve-cameras.sh.
 _cams := '--robot.cameras="$(scripts/resolve-cameras.sh)"'
-# LeRobot wants a dataset id; "local/<name>" is just a label, the data lives in data/<name>
+# LeRobot wants a dataset id; "local/<name>" is just a label, the data lives in <data>/<name>
 _repo := "--dataset.repo_id=local/"
+# where datasets live (DATA_DIR in .env). Keep it outside an iCloud-synced folder: iCloud re-uploads every
+# episode file (hundreds of MB each), which starves the recording loop and the upload to the cloud.
+data := env("DATA_DIR", "data")
+# TWIN=1 (or the *-sim recipes) runs teleop/record/rollout through sim/tap.py, which streams the arm to the
+# digital twin (`just sim-live`)
+_lr := if env("TWIN", "") != "" { "uv run python sim/tap.py lerobot-" } else { "uv run lerobot-" }
+# video copies that `just upload` encodes and sends (VIDEO_DIR in .env)
+video_data := env("VIDEO_DIR", env("HOME") / "mosaico-data-video")
+# pulled checkpoints (MODELS_DIR in .env), outside iCloud for the same reason as DATA_DIR
+models := env("MODELS_DIR", env("HOME") / "mosaico-models")
 
 default:
     @just --list --unsorted
@@ -49,27 +59,51 @@ calibrate who="follower":
 
 # move the follower with the leader arm
 teleop:
-    uv run lerobot-teleoperate {{ _robot }} {{ _teleop }} {{ _cams }} --display_data=true
+    {{ _lr }}teleoperate {{ _robot }} {{ _teleop }} {{ _cams }} --display_data=true
 
-# record episodes into data/<name>: just record pick "Pick up the red cube" 10
+# record episodes into <data>/<name>: just record pick "Pick up the red cube" 10
 record name task episodes="10" *args="":
-    uv run lerobot-record {{ _robot }} {{ _teleop }} {{ _cams }} --display_data=true \
-        {{ _repo }}{{ name }} --dataset.root="data/{{ name }}" \
+    {{ _lr }}record {{ _robot }} {{ _teleop }} {{ _cams }} --display_data=true \
+        {{ _repo }}{{ name }} --dataset.root="{{ data }}/{{ name }}" \
         --dataset.single_task={{ quote(task) }} --dataset.num_episodes={{ episodes }} \
         --dataset.video=false --play_sounds=false --dataset.no_stamp=true --dataset.push_to_hub=false {{ args }}
 
-# watch an episode of data/<name>
+# watch an episode of <data>/<name>
 viz name episode="0":
-    uv run lerobot-dataset-viz --repo-id local/{{ name }} --root "data/{{ name }}" --episode-index {{ episode }}
+    uv run lerobot-dataset-viz --repo-id local/{{ name }} --root "{{ data }}/{{ name }}" --episode-index {{ episode }}
 
-# copy data/<name> to the cloud machine
-upload name: (_check-parquet "data/" + name)
-    rsync -az --progress "data/{{ name }}" "{{ cloud }}:{{ cloud_dir }}/data/"
+# copy <data>/<name> to the cloud machine
+# venue wifi drops long transfers: keep partial files and retry, so a drop resumes instead of restarting
+upload name: (_check-parquet data / name)
+    # encode the frames as video (~25x smaller than PNG), unless an up-to-date video copy already exists
+    if [ ! -f "{{ video_data }}/{{ name }}/meta/info.json" ] \
+        || [ -n "$(find "{{ data }}/{{ name }}" -type f -newer "{{ video_data }}/{{ name }}/meta/info.json" | head -1)" ]; then \
+        rm -rf "{{ video_data }}/{{ name }}"; mkdir -p "{{ video_data }}"; \
+        uv run ../cloud/scripts/convert_to_video.py "{{ data }}/{{ name }}" "{{ video_data }}/{{ name }}"; \
+    fi
+    ssh {{ cloud }} mkdir -p "{{ cloud_dir }}/data-video/{{ name }}"
+    for i in 1 2 3 4 5; do \
+        rsync -az --partial --delete --timeout=60 --progress --exclude .DS_Store \
+            "{{ video_data }}/{{ name }}/" "{{ cloud }}:{{ cloud_dir }}/data-video/{{ name }}/" && break; \
+        test $i -lt 5 || { echo "upload FAILED after 5 attempts" >&2; exit 1; }; \
+        echo "upload interrupted (attempt $i of 5), resuming..."; sleep 5; \
+    done
+    # back to images on the cloud (Mosaico can't read video): data/<name>, ready for `just push`
+    ssh {{ cloud }} 'bash -lc "cd {{ cloud_dir }} && just decode {{ name }}"'
 
-# copy a folder from the cloud machine into outputs/pulled/: just pull outputs/train/pick_act
+# send <data>/<name> to the cloud as is (PNG frames, ~25x bigger than `just upload` sends)
+upload-raw name: (_check-parquet data / name)
+    for i in 1 2 3 4 5; do \
+        rsync -az --partial --timeout=60 --progress --exclude .DS_Store "{{ data }}/{{ name }}" "{{ cloud }}:{{ cloud_dir }}/data/" \
+            && exit 0; \
+        echo "upload interrupted (attempt $i of 5), resuming..."; sleep 5; \
+    done; echo "upload FAILED after 5 attempts" >&2; exit 1
+
+# copy a folder from the cloud machine into ~/mosaico-models (MODELS_DIR): just pull outputs/train/pick_act
+# Kept outside the iCloud-synced Desktop: iCloud evicts big checkpoints and rollout then hangs re-downloading them
 pull path:
-    mkdir -p outputs/pulled
-    rsync -az --progress "{{ cloud }}:{{ cloud_dir }}/{{ path }}" outputs/pulled/
+    mkdir -p {{ models }}
+    rsync -az --progress "{{ cloud }}:{{ cloud_dir }}/{{ path }}" {{ models }}/
 
 # `just pull` on a run folder copies every intermediate checkpoint and its optimiser
 # state -- 2.4 GB for a 20k-step ACT run, of which only 198 MB is the policy. This
@@ -98,11 +132,11 @@ dashboard port="7860":
 # it), so it is read back out of the checkpoint here.
 
 # run a trained policy on the arm: just rollout outputs/pulled/pick_act "Pick up the red cube"
-rollout run task:
+rollout run task *args="":
     ckpt="{{ run }}/checkpoints/last/pretrained_model"; \
     rename=$(python3 -c 'import json,sys; m=json.load(open(sys.argv[1])).get("rename_map") or {}; print(json.dumps(m) if m else "")' "$ckpt/train_config.json"); \
-    uv run lerobot-rollout --strategy.type=base {{ _robot }} {{ _cams }} \
-        --policy.path="$ckpt" --task={{ quote(task) }} ${rename:+--rename_map="$rename"}
+    {{ _lr }}rollout --strategy.type=base {{ _robot }} {{ _cams }} \
+        --policy.path="$ckpt" --task={{ quote(task) }} ${rename:+--rename_map="$rename"} {{ args }}
 
 # Mosaico can't read MP4 videos: refuse a dataset whose images aren't stored in its parquet files
 _check-parquet dir:
@@ -231,3 +265,41 @@ last count="1":
 # publish every finished run that is not in Mosaico yet, one sequence each: just publish [--dry-run]
 publish *args:
     uv run python -m orchestrator.cli publish {{ args }}
+
+# ---- digital twin (MuJoCo, sim/): solid arm = real joints, blue ghost = commanded action, green = policy plan
+
+# replay an episode of <data>/<name> in the twin window: just sim-replay push_tower 3 [--speed 2 --loop]
+sim-replay name episode="0" *args="":
+    uv run mjpython sim/twin.py replay "{{ data }}/{{ name }}" --episode {{ episode }} {{ args }}
+
+# replay an episode straight out of Mosaico (exported on the cloud box, joints only, ~1 s):
+# just sim-mosaico Fun-Cats-East_push_tower_episode_000036   or a glob: just sim-mosaico 'revived_t3_stack_*'
+sim-mosaico sequence *args="":
+    mkdir -p outputs/sim
+    ssh {{ cloud }} 'bash -lc "cd {{ cloud_dir }} && set -a && . ./.env && set +a && uv run python scripts/sim_export.py {{ quote(sequence) }} -o /tmp/twin_episode.npz"'
+    scp -q {{ cloud }}:/tmp/twin_episode.npz outputs/sim/last_mosaico.npz
+    uv run mjpython sim/twin.py replay outputs/sim/last_mosaico.npz {{ args }}
+
+# render an episode to MP4 (no window): just sim-video push_tower 3 outputs/sim/push3.mp4 [--camera side]
+sim-video name episode out *args="":
+    mkdir -p "$(dirname {{ out }})"
+    uv run python sim/twin.py replay "{{ data }}/{{ name }}" --episode {{ episode }} --video {{ out }} {{ args }}
+
+# learn where the box or rack is from recordings' releases (writes sim/scene.json): just sim-scene shape_circle shape_triangle
+sim-scene +names:
+    uv run python sim/twin.py scene $(for n in {{ names }}; do printf '%s ' "{{ data }}/$n"; done)
+
+# put objects on the twin's table, x y in cm from the robot base (x forward, y to the robot's left):
+# just sim-objects tree 30 -10 snowman 30 0 bear 22 0     (--clear first to drop older ones)
+sim-objects *args:
+    uv run python sim/twin.py objects {{ args }}
+
+# open the live twin; then in another tab run `just teleop-sim` or `just rollout-sim <run> "<task>"`
+sim-live:
+    uv run mjpython sim/twin.py live
+
+# teleop / rollout with the arm mirrored in the twin
+teleop-sim:
+    TWIN=1 just teleop
+rollout-sim run task:
+    TWIN=1 just rollout {{ quote(run) }} {{ quote(task) }}

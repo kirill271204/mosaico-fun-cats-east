@@ -1,5 +1,5 @@
 # Laptop: record demonstrations with LeRobot, send them to the cloud machine, run trained policies.
-# Run `just` to list the commands. See ../README.md.
+# Run `just` to list the commands. See ../README.md and ../docs/STARTER_GUIDE.md.
 
 set dotenv-load
 set shell := ["bash", "-euo", "pipefail", "-c"]

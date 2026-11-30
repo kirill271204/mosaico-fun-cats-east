@@ -1,6 +1,6 @@
 # Cloud machine: share recordings through Mosaico and train policies with LeRobot.
 # Mosaico is used through the `mosaico` CLI already installed on this machine.
-# Run `just` to list the commands. See ../README.md.
+# Run `just` to list the commands. See ../README.md and ../docs/STARTER_GUIDE.md.
 
 set dotenv-load
 set shell := ["bash", "-euo", "pipefail", "-c"]

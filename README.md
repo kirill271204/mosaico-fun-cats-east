@@ -1,238 +1,233 @@
-# hackathon-physical-education-vol1
+# SO Claus: a voice driven robot arm that learns from shared data
 
-Welcome! In this hackathon your team teaches an **SO-101** robot arm a task by showing it how
-to do it. You record demonstrations with [LeRobot](https://github.com/huggingface/lerobot), train
-a policy on it, and share your recordings with every other team through
-[**Mosaico**](https://mosaico.dev).
+**Winner of Mosaico "Physical Education Vol. 1"** (27 to 29 November 2026), a 48 hour physical AI hackathon.
+Team **Fun-Cats-East**: Kirill Kolotilin, Riccardo Rossini, Ferdinando Conte.
 
-You work on two computers:
+You talk to the robot. It works out which skills to chain, runs them one after another on a
+SO-101 arm, grades its own attempts, and answers questions about itself by querying the data
+it learned from.
 
-- **Your laptop** is plugged into the arms. You record demonstrations on it and run the trained
-  policy on it.
-- **Your cloud machine** has a GPU. You train on it, and it's the only computer that can reach
-  Mosaico, where every team shares their recordings.
+![The judges' screen: SO Claus next to the workshop scene](docs/media/scene_task1.jpg)
 
-Nothing here uses Hugging Face: datasets stay in the `data/` folder, trained policies in
-`outputs/`, and the commands run LeRobot in offline mode, so it never contacts the Hugging Face Hub.
+---
 
-The repo has one folder per computer: **`laptop/`** and **`cloud/`**. Each has its own `justfile`
-and `.env`, so on each computer you only see the commands that make sense there. Every command in
-this guide is a `just` command, run from that folder; run `just` on its own to list them. The
-commands are thin shortcuts over [LeRobot](https://huggingface.co/docs/lerobot) and the `mosaico`
-CLI: use those directly whenever you need more. First install the software listed in
-[PREREQUISITES.md](PREREQUISITES.md).
+## The challenge
 
-> [!IMPORTANT]
-> **Images must be saved inside the dataset's parquet files, not as MP4 videos.** Mosaico can't
-> read the videos, so a dataset recorded with them would reach Mosaico without its camera images.
-> `just record` saves them correctly, and `just upload` and `just push` refuse a dataset that has
-> videos. If you call `lerobot-record` yourself, add `--dataset.video=false`.
+Every team got a SO-101 leader and follower arm, a wrist camera, a static camera, a cloud GPU
+and access to **Mosaico**, a shared robotics data store where every team's recordings are
+visible to every other team. The judges came to our station, set each task up at random and
+asked for three trials of each.
 
-## On your laptop
+| Task | What the robot must do | Points |
+|---|---|---|
+| 1. Santa's toy packing | pick the requested Christmas figurines and put them in a box | 10 |
+| 2. Shape rack | put five shapes on a rack of matching pegs | 15 |
+| 3. Cube tower | stack three cubes, then push the tower forward 1 cm without it falling | 20 |
+| Voice (ElevenLabs) | voice must drive the robot, not decorate it | 20 |
+| AI and technical approach | learning beyond hard coded motion, real use of the Mosaico data | 20 |
+| Innovation and creativity | | 15 |
 
-### 1. Connect to your cloud machine
+55 of the 100 points were not about the arm at all, so we designed one system that scores in
+every category at once, instead of chasing one perfect policy.
 
-The organisers give your team the address of your cloud machine and a key file ending in
-`.pem`. Here we call it `team.pem`; use the real name of your file.
+## How it works
 
-1. Move the key to your ssh folder and make it readable only by you (ssh refuses keys that other
-   users can read):
-
-   ```bash
-   mkdir -p ~/.ssh
-   mv ~/Downloads/team.pem ~/.ssh/team.pem
-   chmod 400 ~/.ssh/team.pem
-   ```
-
-2. Give the machine a short name. Open `~/.ssh/config` (create it if it doesn't exist) and add:
-
-   ```
-   Host hackathon
-       HostName <address of your cloud machine>
-       User ubuntu
-       IdentityFile ~/.ssh/team.pem
-   ```
-
-3. Check it works:
-
-   ```bash
-   ssh hackathon
-   ```
-
-   The first time, ssh asks whether you trust the machine: type `yes`. You should end up in a
-   shell on the cloud machine. Type `exit` to come back.
-
-From now on `ssh hackathon` opens a shell on the cloud machine, and the commands of this repo use
-the same name to copy files.
-
-### 2. Set up the repo
-
-```bash
-git clone https://github.com/mosaico-labs/hackathon-physical-education-vol1.git
-cd hackathon-physical-education-vol1/laptop
-just setup
+```mermaid
+flowchart LR
+    J([Judge speaks]) --> A["ElevenLabs agent<br/>SO Claus"]
+    A -- "tool calls (HTTPS)" --> S["Tool server<br/>laptop/orchestrator"]
+    S --> H["Homing<br/>fixed start pose"]
+    H --> R["lerobot-rollout<br/>one ACT policy per sub skill"]
+    R --> ARM[[SO-101 arm]]
+    S --> JR[("Rollout journal<br/>self graded")]
+    S -- "ssh to cloud" --> M[("Mosaico<br/>our episodes + every team's")]
+    S --> UI["Judges' screen<br/>/ui"]
+    JR --> A
+    M --> A
 ```
 
-This installs LeRobot in a local `.venv` and creates a `.env` file, which you fill in in the next
-step. All the laptop commands below run from the `laptop/` folder.
+**Language lives in the agent, skills live in the policies.** ACT, the policy we trained, never
+reads the task sentence: it sees only camera images and joint angles. So a single policy can never
+be told *which* figurine to pick. We split every task into short sub skills, trained one ACT
+policy per (skill, object) pair, and let the voice agent plan the order. "Pack the snowman and
+the tree" becomes two calls to `run_skill`. Unseen phrasings work because the planning is done
+by the language model, not by a parser we wrote.
 
-### 3. Prepare the arms
+**Short skills, chained.** 13 policies in total, registered in [`laptop/skills.toml`](laptop/skills.toml):
 
-You have two arms: the **leader**, which you move by hand, and the **follower**, which copies it.
+| Task | Sub skills (final policies used in the demo) | Demos each |
+|---|---|---|
+| Toy packing | `pick_and_box` bear (`bear_horizontal`), snowman (`pick_snowman_final`), tree (`tree_horizontal`) | 50 |
+| Shape rack | `place_on_rack` circle, triangle, pentagon, rectangle, square (`shape_*`) | about 60 (297 total) |
+| Cube tower | `stack_cube` purple_first, green_on_purple, green_first, purple_on_green, then `push_stack` (`push_tower`) | 49 to 50 |
 
-```bash
-just find-port               # tells you which USB port each arm is on: put them in .env
-just find-cameras            # lists the cameras: put the one you want in CAMERAS in .env
-just calibrate follower      # once per arm, follow the instructions on screen
-just calibrate leader
-just teleop                  # move the leader and check that the follower follows
+A tower is three policies in a row, from the left (purple at the bottom) or from the right
+(green at the bottom), so the judge chooses the colour order by voice. The whole rack is five
+policies, slowest shape first.
+
+**Every skill starts from the same pose.** Chained skills fail when skill N+1 starts somewhere
+its demos never covered. Before each skill a scripted joint move drives the arm to a fixed home
+pose; if it cannot get there, the skill is refused rather than started from an unknown state.
+
+**Skills stop when the arm is done, not when a timer runs out.** Each skill's timeout comes from
+its own demos (90th percentile length plus 2.5 s). On top of that, a settle detector ends the
+rollout as soon as the arm is back at rest with the gripper empty, and the person watching can
+say "done" to move to the next step.
+
+**The robot grades itself.** The gripper is a normalised joint, so after a put it in the box skill,
+jaws still held apart mean the toy never left the gripper: that run is logged as a failure with
+no human in the loop. For the tower, the front camera checks the cube colours instead. Every
+rollout goes into a journal (`outputs/journal/rollouts.jsonl`), and the robot can publish its
+own demo runs back to Mosaico as new sequences with the outcome as metadata.
+
+**The robot explains itself from its own data.** Asked "how reliable are you?", it answers from
+the graded journal and refuses to invent a number if nothing is graded. Asked "how much have you
+practised?", it queries Mosaico live (through the cloud box, the only machine that can reach it)
+and counts its own episodes per skill, and those of every other team.
+
+### The voice agent
+
+SO Claus is an ElevenLabs Conversational AI agent with a festive persona and 16 server tools
+(`run_skill`, `run_sequence`, `plan_and_run`, `status`, `next`, `stop`, `retry`, `mark`,
+`last_run`, `self_assessment`, `data_report`, `store_report`, `verify_stack`, `grasp_check`,
+`go_home`, `list_skills`). The tools are plain HTTP endpoints on the laptop, reached through an
+ngrok tunnel and protected by a bearer token.
+
+A skill takes 15 to 30 s, and a voice agent that waits that long on a tool call goes silent. So
+every tool returns at once with a `spoken` sentence to read out, and the agent polls `status`.
+Speech to text mishearings are handled in the registry ("christmas three" resolves to the tree).
+The agent's tool configuration is generated from `skills.toml`, so the dashboard never drifts
+from what is actually trained.
+
+Things you could say on demo day:
+
+| You say | What happens |
+|---|---|
+| "put the polar bear in the box" | runs the bear policy |
+| "build the tower from the left" | purple first, green on purple, push |
+| "put all the shapes on the rack" | five policies in a row, about 2 minutes |
+| "done" / "stop" / "try that again" | next step / abort the plan / retry |
+| "how did that go?" / "how reliable are you?" | last run in full / success rate from the journal |
+| "how much have you practised?" | its own episode count in Mosaico, per skill |
+
+### The judges' screen
+
+A full screen page served by the same server at `localhost:8787/ui`: an animated workshop scene
+for the current task, SO Claus as a talking bauble, the live transcript, and the Mosaico numbers
+for each skill as it starts. It is also the voice client, using the ElevenLabs browser SDK. The
+talking claw animation uses clean background plates made with Nano Banana.
+
+## Data: record, share, pool, train
+
+```mermaid
+flowchart LR
+    REC["Record on laptop<br/>parquet frames"] --> VID["Encode AV1 video<br/>5x smaller than JPEG"]
+    VID -- "rsync over venue wifi" --> DEC["Decode on cloud<br/>back to parquet"]
+    DEC --> PUSH["just push<br/>to Mosaico"]
+    PUSH --> MOS[("Mosaico")]
+    MOS --> EXT["just extract / harvest<br/>ours + other teams"]
+    EXT --> CONF["Conform + merge<br/>rename, rotate, retask"]
+    CONF --> TRAIN["Train on GPU<br/>ACT / SmolVLA"]
+    TRAIN --> PULL["Pull checkpoint<br/>run on the arm"]
 ```
 
-<!-- Brand new arms that were never configured also need `just setup-motors follower` and
-`just setup-motors leader` before calibrating. -->
+* **About 900 demonstrations recorded** over two days, every policy's dataset pushed to Mosaico,
+  so each trained skill can be traced back to its demos in the shared store.
+* **The venue wifi uploaded at under 1 MB/s.** Five episodes at 640x480 were 1.6 GB. We shrank
+  frames (wrist 640x360, front 320x240), then re-encoded each dataset to AV1 video for transfer
+  (`cloud/scripts/convert_to_video.py`) and decoded it back to PNG parquet on the cloud
+  (`convert_to_images.py`): state, actions and timestamps bit identical, images about 39 dB PSNR.
+* **A harvester** (`cloud/scripts/harvest.py`) pulled every team's datasets out of Mosaico as
+  they appeared. `conform_dataset.py` made other teams' data identical to ours (their static camera
+  was called `top`, their wrist camera mounted upside down), streaming in batches because some
+  teams shipped single 4 to 8 GB parquet files. `merge_datasets.py` and `retask_dataset.py` built
+  pooled training sets.
+* **Two policy families.** We fine tuned SmolVLA (a language conditioned VLA) on pooled Task 1
+  data: ours plus up to three other teams, up to 312 episodes and 136k frames. For the demo we used per skill ACT
+  (20k steps, about 30 to 40 min each on the GPU) because short policies trained faster, were more
+  reliable, and could be retried one step at a time.
 
-### 4. Record demonstrations
+## Digital twin
 
-```bash
-just record pick "Pick up the red cube" 10
+A mentor asked for a simulation, so we built a MuJoCo twin of the arm ([`laptop/sim/`](laptop/sim/README.md)).
+It replays any episode, straight from Mosaico or from disk, mirrors the arm live during teleop or
+rollout, and draws the policy's planned action chunk. The solid arm is the measured joints, the blue
+ghost is the commanded action, the orange line is the gripper path.
+
+| Push tower (from Mosaico) | Shape rack: circle | Bear into the box |
+|---|---|---|
+| [![push](docs/media/push_tower_ep3.jpg)](docs/media/push_tower_ep3.mp4) | [![circle](docs/media/circle3.jpg)](docs/media/circle3.mp4) | [![bear](docs/media/bear15_mosaico.jpg)](docs/media/bear15_mosaico.mp4) |
+
+LeRobot measures joints from the middle of each calibration sweep, the model from the calibration
+pose, so the twin applies a per joint offset from our calibration files; without it the gripper
+went 4 cm through the table. Box and rack positions are fitted from where the gripper opens in the
+recordings.
+
+## Things that broke, and the fixes
+
+* **Recording slowed to 0.3 Hz.** iCloud was re-uploading the 400 to 800 MB episode files on the
+  Desktop. Data, models and the Python env now live outside iCloud (iCloud also hid `.pth` files,
+  which Python 3.13 then skips).
+* **Cameras swapped between runs.** macOS renumbers them on every USB re-enumeration, so
+  `laptop/scripts/resolve-cameras.sh` finds them by name at every run.
+* **The wrist camera stalled whenever the motors moved fast.** It shared a USB hub with the
+  servo bus; moving it to its own port fixed it.
+* **A key pressed during the episode save** crashed the next episode with 0 frames. Lesson: hands
+  off the keyboard until the arm moves.
+* **Training killed by the OOM killer** when dataset merges ran next to three trainings on a 30 GB
+  box, and one 6.8 GB parquet hit Arrow's 2 GB offset limit. Heavy jobs now run at a high OOM score
+  so the kernel kills them, not the training.
+* **lerobot-rollout dropped the SmolVLA camera rename map** saved at training time; `just rollout`
+  reads it back from the checkpoint.
+
+## Repository layout
+
+```
+laptop/                  runs next to the arms (macOS)
+  orchestrator/          voice tool server, executor, homing, settle, grasp and colour checks,
+                         journal, Mosaico bridge and publisher, judges' screen (ui/)
+  skills.toml            registry: one entry per trained policy, aliases, timeouts, sequences
+  sim/                   MuJoCo digital twin of the SO-101
+  scripts/               camera resolver, voice launcher, prompt and tool config generators
+  calibration/           shared arm calibration
+  justfile               every command: record, upload, rollout, up, skill, order, sim-*
+cloud/                   GPU box, the only machine that reaches Mosaico
+  scripts/               harvest, video encode and decode, conform, merge, retask, publish runs
+  justfile               push, extract, train, train-skill, finetune
+docs/
+  ARCHITECTURE.md        design decisions and known limits
+  CODE_TOUR.md           one spoken sentence traced down to a motor command
+  VOICE_AGENT.md         wiring the ElevenLabs agent, tool by tool
+  CHEATSHEET.md          demo day: launch, commands, everything you can say
+  PLAYBOOK.md            build order and recording protocol
+  STARTER_GUIDE.md       the organisers' original setup guide
+  planning/              our game plan (EN and IT) and the show brief
 ```
 
-This records 10 demonstrations (episodes) of the task into `data/pick`. For each episode you have
-60 seconds to do the task with the leader arm, then 60 seconds to put the scene back. Describe
-the task in a plain sentence: it's saved with the recordings.
+## Running it
 
-To add episodes to an existing dataset later, add `--resume=true`. Any other
-[LeRobot option](https://huggingface.co/docs/lerobot) can be added the same way, for example
-`--dataset.episode_time_s=30`.
-
-To watch an episode you recorded:
-
-```bash
-just viz pick 0
-```
-
-### 5. Send your recordings to the cloud machine
-
-```bash
-just upload pick
-```
-
-This copies `data/pick` to the cloud machine (set up the repo there first, see
-[step 1 on the cloud machine](#1-set-up-the-repo-1)). Continue on the cloud machine with
-[On the cloud machine](#on-the-cloud-machine), then come back here once a training run is done.
-
-### 6. Bring back a trained policy and run it
-
-Training saves everything in a folder under `outputs/train/` on the cloud machine. Copy the one
-you want to your laptop:
-
-```bash
-just pull outputs/train/pick_act       # → outputs/pulled/pick_act
-```
-
-Then let the trained policy drive the follower arm (stop it with `Ctrl+C`):
-
-```bash
-just rollout outputs/pulled/pick_act "Pick up the red cube"
-```
-
-## On the cloud machine
-
-Open a shell on it from your laptop with `ssh hackathon`.
-
-### 1. Set up the repo
-
-```bash
-git clone https://github.com/mosaico-labs/hackathon-physical-education-vol1.git
-cd hackathon-physical-education-vol1/cloud
-just setup
-```
-
-This installs LeRobot (for training) in a local `.venv` and creates a `.env` file. Mosaico is used
-through the `mosaico` CLI that is already installed on the machine. Open `.env`, set `TEAM` to
-your team name (it must be unique: it's how your recordings are told apart in Mosaico) and
-`MOSAICO_HOST` to the Mosaico address given by the organisers. Then save that address as your
-`mosaico` profile and check that Mosaico answers:
-
-```bash
-just connect
-```
-
-All the cloud commands below run from the `cloud/` folder.
-
-### 2. Share your recordings on Mosaico
-
-Once you've sent a dataset from your laptop with `just upload pick`:
-
-```bash
-just push pick
-```
-
-Each episode becomes a sequence in Mosaico called `<TEAM>_pick_episode_000000`,
-`<TEAM>_pick_episode_000001`, and so on, tagged with your team name. Add `--dry-run` to see what
-would be sent without sending it.
-
-### 3. Get recordings from Mosaico
-
-Mosaico holds the recordings of every team. Browse them with the `mosaico` CLI, then rebuild a
-LeRobot dataset from the ones you want, mixing your recordings with other teams':
-
-```bash
-mosaico sequence ls                                   # every sequence in Mosaico
-mosaico sequence ls --locator "team-07_*"             # only team-07's
-mosaico sequence ls -m team=team-07 -m dataset=pick   # by the metadata `just push` adds
-mosaico sequence stat team-07_pick_episode_000000     # details of one sequence
-just extract picks --locator "team-07_pick_*"         # rebuild them as a dataset in data/picks
-```
-
-`just extract` takes the same filters as `mosaico sequence ls`. Run `mosaico --help` to see
-everything the CLI can do.
-
-### 4. Train a policy
-
-```bash
-just train pick act 20000
-```
-
-This trains an [ACT](https://huggingface.co/docs/lerobot/act) policy for 20 000 steps on
-`data/pick` and saves it in `outputs/train/pick_act`. Training takes a while: start it inside
-`tmux` (`tmux new -s train`) so it keeps running if your connection drops. Reconnect to it later
-with `tmux attach -t train`.
-
-When it's done, go back to your laptop and [bring the policy back](#6-bring-back-a-trained-policy-and-run-it).
-
-## Voice-driven skill orchestrator
-
-This fork adds a voice layer on top of the recording/training loop: a judge speaks, an
-ElevenLabs agent turns the sentence into a sequence of short sub-skills, the arm runs them
-one at a time, and the robot answers questions about its own reliability from its rollout
-journal and from Mosaico.
-
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — how the pieces fit, and the known limits
-- [docs/CODE_TOUR.md](docs/CODE_TOUR.md) — one spoken sentence traced to a motor command, then file by file: read this before changing the orchestrator
-- [docs/CHEATSHEET.md](docs/CHEATSHEET.md) — demo day: how to launch it, every terminal command, every thing you can say.
-- [docs/VOICE_AGENT.md](docs/VOICE_AGENT.md) — wiring the ElevenLabs agent, tool by tool
-- [docs/PLAYBOOK.md](docs/PLAYBOOK.md) — what to build in what order, and how to record
-
-The sub-skill registry is [`laptop/skills.toml`](laptop/skills.toml): one entry per trained
-policy. Drive the whole thing without a microphone while you develop:
+Hardware: an SO-101 leader and follower pair, a wrist camera and a static camera. Software:
+`uv`, `just`, Python 3.13 (see [PREREQUISITES.md](PREREQUISITES.md)). Setup, calibration,
+recording and training follow the [starter guide](docs/STARTER_GUIDE.md). Then:
 
 ```bash
 cd laptop
-just capture-home                                 # record the pose every skill starts from
-just skills                                       # what is registered, what is trained
-just skill pick_and_box bear                      # run one sub-skill on the arm
-just order "pack the bear and the tree"           # plan and run, typed
-just mark success                                 # grade the last rollout
-just stats pick_and_box                           # success rate from the journal
-just voice-server                                 # the tool endpoints for the voice agent
-just up                                           # ...or that plus the ngrok tunnel, checked
+just skills                                # what is registered and what is trained
+just skill pick_and_box bear               # one sub skill on the arm
+just order "pack the bear and the tree"    # plan and run a typed instruction
+just up-rehearse                           # voice stack with no arm: every skill is a no op
+just up                                    # tool server + tunnel, then open localhost:8787/ui
+just sim-replay push_tower 3               # replay an episode in the twin
 ```
 
-## Going further
+Trained checkpoints and datasets are not in the repo (hundreds of MB each); the datasets are in
+the event's Mosaico store as `Fun-Cats-East_<dataset>_episode_NNNNNN`.
 
-The `just` commands only fill in the options for this setup. Run the tools directly for anything
-else: `mosaico --help`, `mosaicolabs.lerobot_injector --help`, `mosaicolabs.lerobot_extractor --help`
-and the LeRobot `lerobot-*` commands (`uv run lerobot-train --help`). To learn more about Mosaico,
-see [mosaico.dev](https://mosaico.dev). The Mosaico server used in this hackathon is
-[`mosaicod`](https://github.com/mosaico-labs/mosaicod).
+## Credits
+
+Built on the [Mosaico starter repo](https://github.com/mosaico-labs/hackathon-physical-education-vol1),
+[LeRobot](https://github.com/huggingface/lerobot), [Mosaico](https://mosaico.dev),
+[ElevenLabs Agents](https://elevenlabs.io/docs/agents-platform/overview) and the SO-101 MuJoCo model
+from [TheRobotStudio](https://github.com/TheRobotStudio/SO-ARM100) (Apache 2.0, see
+`laptop/sim/so101/LICENSE`). Under the event rules, results created during the hackathon are
+assigned to Mosaico S.r.l.

@@ -1,6 +1,6 @@
 # Prerequisites
 
-Software to install before using this repo. Once it's installed, go back to the [README](README.md).
+Software to install before using this repo. Once it's installed, go back to the [starter guide](docs/STARTER_GUIDE.md).
 
 ## On your laptop
 
